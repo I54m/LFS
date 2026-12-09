@@ -41,13 +41,13 @@ def print_error_info(e: Exception, transport: paramiko.Transport):
     print(f"NAS_USERNAME: {NAS_USERNAME}")
     print(f"NAS_PATH: {NAS_PATH}")
     print(f"PRIVATE_KEY_PATH: {PRIVATE_KEY_PATH}")
-    if (transport is not None):
+    if (transport is None):
+        print("transport: None")
+    else:
         print(f"transport connection info:")
         print(f"transport.is_alive: {transport.is_alive()}")
         print(f"transport.is_active: {transport.is_active()}")
         print(f"transport.is_authenticated: {transport.is_authenticated()}")
-    else:
-        print("transport: None")
     traceback.print_exception(e, limit=5)
 
 
