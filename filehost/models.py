@@ -232,7 +232,7 @@ class UploadedFile(models.Model):
 
         else:
             mimetype_line_1 = mimetype
-        # put varibles into the standard svg thumbnail
+        # put variables into the standard svg thumbnail
         return f"""<svg id="preview" viewBox="0 0 512 512" width="100%" height="256px" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1">
                     <rect x="0" y="0" width="512" height="512" fill="#343434"></rect>
                     
