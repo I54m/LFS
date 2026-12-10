@@ -285,10 +285,8 @@ class UploadedFileTests(TestCase):
             uf: UploadedFile = self.uploaded_files[key]
             uf.set_persistent()
             self.assertTrue(uf.persistent)
-            try:
+            with self.assertRaisesMessage(ValueError, "Error: trying to archive a persistent file! This defeats the purpose of persistent files!"):
                 uf.set_archived(days=1)
-            except:
-                self.assertRaisesMessage(expected_exception=ValueError, expected_message="Error: trying to archive a persistent file! This defeats the purpose of persistent files!")
             self.assertEqual(uf.state, UploadedFile.State.LOCAL)
             uf.persistent = False
             uf.save()
@@ -321,10 +319,8 @@ class UploadedFileTests(TestCase):
                 uf: UploadedFile = self.uploaded_files[key]
                 uf.set_persistent()
                 self.assertTrue(uf.persistent)
-                try:
+                with self.assertRaisesMessage(ValueError, "Error: trying to move a persistent file! This defeats the purpose of persistent files!"):
                     uf.set_moving()
-                except:
-                    self.assertRaisesMessage(expected_exception=ValueError, expected_message="Error: trying to move a persistent file! This defeats the purpose of persistent files!")
                 self.assertEqual(uf.state, UploadedFile.State.LOCAL)
                 uf.persistent = False
                 uf.save()
