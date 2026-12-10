@@ -1,21 +1,22 @@
 import os
-import stat
-from django.core.files.uploadedfile import SimpleUploadedFile
-import shutil
-from datetime import timedelta
-from types import SimpleNamespace
 from unittest import mock
 from PIL import Image
+from django.test import TestCase, override_settings
 from django.core.files import File
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.conf import settings
 from django.utils import timezone
 
 from filehost import tasks
-from .models import UploadedFile, random_slug, SLUG_LENGTH, post_save_hook
+from filehost.models import UploadedFile, random_slug, SLUG_LENGTH, post_save_hook
 from i54m_apiuser.models import ApiUser
 from django.contrib.auth.models import AnonymousUser
 
+
+######################################################################################################################
+# ------------------------------------------------------------------------------------------------------------------ #
+#                                        UploadedFile Model Tests                                                    #
+# ------------------------------------------------------------------------------------------------------------------ #
+######################################################################################################################
 
 ### Test Data Files for upload ###
 
@@ -45,7 +46,6 @@ TEST_FILE_PATHS = (
 TEST_MEDIA_ROOT = os.path.join(settings.BASE_DIR, 'test_media/')
 
 UPLOAD_TYPES = UploadedFile.UploadType.TYPES
-
 
 
 def create_test_apiusers(cls):
@@ -95,26 +95,17 @@ def delete_test_uploaded_files(cls):
     else:
         print("All cleaned up!")
 
-# TODO MORE TESTS YAY!!!!
-
-######################################################################################################################
-# ------------------------------------------------------------------------------------------------------------------ #
-#                                        UploadedFile Model Tests                                                    #
-# ------------------------------------------------------------------------------------------------------------------ #
-######################################################################################################################
-
 
 @override_settings(MEDIA_ROOT=os.path.join(TEST_MEDIA_ROOT, "UploadedFileTests"))
 class UploadedFileTests(TestCase):
 
-    uploaded_files = {}
-    admin_user = ""
-    staff_user = ""
-    uploader_user = ""
-    other_user = ""
-
     @classmethod
     def setUpTestData(cls):
+        cls.uploaded_files = {}
+        cls.admin_user = ""
+        cls.staff_user = ""
+        cls.uploader_user = ""
+        cls.other_user = ""
         print("\n")
         print("Creating test data for UploadedFile model..")
         create_test_uploaded_files(cls)
@@ -135,13 +126,10 @@ class UploadedFileTests(TestCase):
         self.assertEqual(len(self.uploaded_files.keys()), (len(TEST_FILE_PATHS)*len(UPLOAD_TYPES)))
         for key in self.uploaded_files.keys():
             uploaded_file = self.uploaded_files[key]
-            try:
-                uploaded_file.refresh_from_db()
-                self.assertIsInstance(uploaded_file, UploadedFile)
-                self.assertTrue(os.path.isfile(uploaded_file.file.path))
-                self.assertIsNotNone(uploaded_file.uploader)
-            except Exception as e:
-                print(f"Error Validating test data for {key} this error was caused by: {e}")
+            uploaded_file.refresh_from_db()
+            self.assertIsInstance(uploaded_file, UploadedFile)
+            self.assertTrue(os.path.isfile(uploaded_file.file.path))
+            self.assertIsNotNone(uploaded_file.uploader)
         
         self.assertTrue(self.admin_user.is_superuser)
         
@@ -642,85 +630,3 @@ class UploadedFileTests(TestCase):
                 uf = self.create_file_with_fake_manager(TEST_IMAGE, fake_manager)
                 with Image.open(uf.file.path) as source:
                     self.assertEqual(source.size, (uf.image_width, uf.image_height))
-
-
-######################################################################################################################
-# ------------------------------------------------------------------------------------------------------------------ #
-#                                       Views and File fetching Tests                                                #
-# ------------------------------------------------------------------------------------------------------------------ #
-######################################################################################################################
-
-@override_settings(MEDIA_ROOT=os.path.join(TEST_MEDIA_ROOT, "ViewsTests"))
-class ViewsTests(TestCase):
-    pass
-
-
-######################################################################################################################
-# ------------------------------------------------------------------------------------------------------------------ #
-#                                               OEmbed Tests                                                         #
-# ------------------------------------------------------------------------------------------------------------------ #
-######################################################################################################################
-
-@override_settings(MEDIA_ROOT=os.path.join(TEST_MEDIA_ROOT, "OEmbedTests"))
-class OEmbedTests(TestCase):
-    pass
-
-
-######################################################################################################################
-# ------------------------------------------------------------------------------------------------------------------ #
-#                                   Celery Async and Periodic Tasks Tests                                            #
-# ------------------------------------------------------------------------------------------------------------------ #
-######################################################################################################################
-
-@override_settings(MEDIA_ROOT=os.path.join(TEST_MEDIA_ROOT, "CeleryTasksTests"))
-class CeleryTasksTests(TestCase):
-    
-    uploaded_files = {}
-    admin_user = ""
-    staff_user = ""
-    uploader_user = ""
-    other_user = ""
-
-    @classmethod
-    def setUpTestData(cls):
-        print("\n")
-        print("Creating test data for celery tasks..")
-        create_test_uploaded_files(cls)
-        print("Created test data for celery tasks!\n")
-
-    @classmethod
-    def tearDownClass(cls):
-        print("\n")
-        print("Cleaning up files and directories used for testing celery tasks..")
-        delete_test_uploaded_files(cls)
-        return super().tearDownClass()
-    
-
-    def test_setup_variables(self):
-        """
-        setUpTestData() is working as intended and has all data setup correctly for testing
-        """
-        self.assertEqual(len(self.uploaded_files.keys()), (len(TEST_FILE_PATHS)*len(UPLOAD_TYPES)))
-        for key in self.uploaded_files.keys():
-            uploaded_file = self.uploaded_files[key]
-            try:
-                uploaded_file.refresh_from_db()
-                self.assertIsInstance(uploaded_file, UploadedFile)
-                self.assertTrue(os.path.isfile(uploaded_file.file.path))
-            except Exception as e:
-                print(f"Error Validating test data for {key} this error was caused by: {e}")
-
-    def test_sftp_connection(self):
-        """
-        test that the sftp connection works as intended and is configured correctly
-        """
-        self.assertTrue(tasks.test_sftp(debug=False))
-
-
-
-
-
-
-
-
-
