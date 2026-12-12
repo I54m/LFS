@@ -3,7 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import render, redirect
-from django.urls import reverse
+from django.urls import reverse, resolve, Resolver404
 from django.http import  JsonResponse, HttpResponse, FileResponse, HttpResponseBadRequest, HttpResponseNotFound, HttpResponseNotAllowed, HttpRequest, HttpResponseForbidden
 from django.core.exceptions import ObjectDoesNotExist
 from django.conf import settings
@@ -11,7 +11,7 @@ from .models import UploadedFile
 from .forms import UploadedFileForm
 from filehost import tasks, oembed
 from i54m_apiuser.models import ApiKey, ApiUser
-import os
+import os, urllib
 
 from django.views.generic import DeleteView, UpdateView
 
@@ -433,10 +433,32 @@ def fetch_file_thumbnail(request: HttpRequest, slug):
 #                   Oembed API                   #
 ##################################################
 
+# Every route in urls.py that is "a url to one uploaded file"
+FILE_VIEW_NAMES = {
+    "filehost:fetch-file", "filehost:fetch-file-formatted", "filehost:fetch-file-email",
+    "filehost:fetch-file-download", "filehost:download-file-raw", "filehost:fetch-file-raw",
+    "filehost:fetch-file-thumbnail",
+}
+
+def slug_from_file_url(url: str):
+    '''Returns the slug of the uploaded file a url points at, or None if it is not a file url.'''
+    path = urllib.parse.urlparse(url).path        # drops scheme, host, query string and fragment
+    if not path.startswith("/"):
+        path = "/" + path
+    if not path.endswith("/"):
+        path += "/"                                # resolve() needs the trailing slash the routes have
+    try:
+        match = resolve(path)
+    except Resolver404:
+        return None
+    if match.view_name not in FILE_VIEW_NAMES:     # e.g. the homepage, or uploads/<slug>/delete/
+        return None
+    return match.kwargs["slug"]
+
 # http://flickr.com/services/oembed?url=http%3A//flickr.com/photos/bees/2362225867/&maxwidth=300&maxheight=400&format=json
 def handle_oembed(request: HttpRequest):
     if not request.method == 'GET':
-        return HttpResponseNotAllowed("GET is the only supported method for the oembed handler!")  # 405 Not Allowed
+        return HttpResponseNotAllowed(["GET"])  # 405 Not Allowed
     
     url = request.GET.get('url', '')
     max_width = request.GET.get('maxwidth', 0)
@@ -444,8 +466,10 @@ def handle_oembed(request: HttpRequest):
     resp_format = request.GET.get('format', 'json').lower()
     referrer = request.GET.get('referrer', '')
     
-    # Get the uploaded file by the slug in the url, if it cannot be found return 404 as per oembed specs    
-    slug = os.path.basename(os.path.normpath(url))
+    # Get the uploaded file by the slug in the url, if it cannot be found return 404 as per oembed specs
+    slug = slug_from_file_url(url)
+    if slug is None:
+        return HttpResponseNotFound("The url provided does not point at an uploaded file!")  # 404 Not Found
     status, uploaded_file = check_uploaded_file(slug, request)
     if status is not None:
         return status
@@ -454,12 +478,18 @@ def handle_oembed(request: HttpRequest):
     # if not then return 400 'Bad Request' to indicate we cannot process the request due to a client error
     try:
         max_width = int(max_width)
-    except:
+    except ValueError:
         return HttpResponse(reason="max_width is not a valid integer!", status=400) # 400 Bad Request
     try:
         max_height = int(max_height)
-    except:
+    except ValueError:
         return HttpResponse(reason="max_height is not a valid integer!", status=400) # 400 Bad Request
+
+    if max_width < 0:
+        return HttpResponse(reason="max_width must be a positive integer!", status=400) # 400 Bad Request
+    
+    if max_height < 0:
+        return HttpResponse(reason="max_height must be a positive integer!", status=400) # 400 Bad Request
 
     if resp_format == 'json':
         status, resp = oembed.build_oembed_json(request, uploaded_file, max_width, max_height, referrer)
@@ -473,3 +503,5 @@ def handle_oembed(request: HttpRequest):
         if status is not None:
             return status
         return HttpResponse(content=resp, content_type='text/xml', status=200) # 200 OK
+
+    return HttpResponse(status=501, reason="Unsupported format") # 501 Not Implemented
