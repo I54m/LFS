@@ -13,9 +13,6 @@
 #  * Access control itself lives in views.check_uploaded_file and gets its own tests with the views tests. The
 #    access tests here only prove the oembed endpoint honours it.
 #
-# Save as filehost/tests/test_oembed.py
-#
-# Run with:  python manage.py test filehost.tests.test_oembed
 
 import io
 import json
@@ -199,30 +196,20 @@ class OembedBuilderTests(OembedTestBase):
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
         self.assertEqual((response["width"], response["height"]), ("400", "300"))
 
-    def test_resizing_ignores_aspect_ratio_when_only_one_maximum_is_given(self):
-        """
-        KNOWN BUG: with maxwidth=400 and no maxheight an 800x600 image comes back as 400x600 (stretched)
-        """
+    def test_resizing_respects_aspect_ratio_when_only_one_maximum_is_given(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 0)
-        self.assertEqual((response["width"], response["height"]), ("400", "600"))
+        self.assertEqual((response["width"], response["height"]), ("400", "300"))
 
-    def test_resizing_can_upscale_the_other_dimension(self):
-        """
-        KNOWN BUG: if either maximum is exceeded both are set to the maximums, even one the image does not exceed.
-        800x600 with maxwidth=400, maxheight=700 comes back as 400x700 (height grown, aspect ratio broken).
-        """
+    def test_resizing_does_not_upscale_the_other_dimension(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 700)
-        self.assertEqual((response["width"], response["height"]), ("400", "700"))
+        self.assertEqual((response["width"], response["height"]), ("400", "300"))
 
-    def test_image_smaller_than_the_maximums_crashes(self):
-        """
-        KNOWN BUG: width/height are never assigned when the image fits inside both maximums
-        """
+    def test_image_smaller_than_the_maximums_succeeds(self):
         uploaded_file = self.make_file(size=(100, 100))
-        with self.assertRaises(UnboundLocalError):
-            oembed.build_oembed_dict(self.request, uploaded_file, 500, 500)
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 500)
+        self.assertEqual((response["width"], response["height"]), ("100", "100"))
 
     def test_archived_image_crashes_because_the_local_file_is_gone(self):
         """
@@ -484,7 +471,7 @@ class OembedViewTests(OembedTestBase):
             with self.subTest(param=param):
                 response = self.get_oembed(uploaded_file, **{param: -5})
                 self.assertEqual(response.status_code, 400)
-                
+
     # ------------------------------------------------------------------------------------------------------------ #
     #                                 access (check_uploaded_file as seen from oembed)                             #
     # ------------------------------------------------------------------------------------------------------------ #
