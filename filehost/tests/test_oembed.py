@@ -387,15 +387,11 @@ class OembedViewTests(OembedTestBase):
                 self.assertEqual(response.status_code, 200)
 
     def test_urls_with_a_trailing_view_segment_are_not_found(self):
-        """
-        KNOWN QUIRK: the slug is os.path.basename of the url, so the /v/, /raw/ and /thmb/ forms of a file's url
-        resolve to the slug "v", "raw" or "thmb" and return 404
-        """
         uploaded_file = self.make_file()
         for suffix in ("v", "raw", "thmb", "dl"):
             with self.subTest(suffix=suffix):
                 response = self.get_oembed(uploaded_file, url=f"https://lfs.i54m.com/{uploaded_file.slug}/{suffix}/")
-                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.status_code, 200)
 
     def test_max_sizes_and_referrer_are_passed_through(self):
         uploaded_file = self.make_file(size=(800, 600))
@@ -423,14 +419,10 @@ class OembedViewTests(OembedTestBase):
                 response = method(reverse("filehost:oembed"), {"url": f"http://testserver/{uploaded_file.slug}/"})
                 self.assertEqual(response.status_code, 405)
 
-    def test_405_allow_header_is_garbled(self):
-        """
-        KNOWN BUG: HttpResponseNotAllowed is given a sentence instead of a list of methods, so the Allow header
-        is the sentence joined letter by letter
-        """
+    def test_405_includes_the_allowed_methods(self):
         response = self.client.post(reverse("filehost:oembed"))
         self.assertEqual(response.status_code, 405)
-        self.assertTrue(response["Allow"].startswith("G, E, T"))
+        self.assertEqual(response["Allow"], "GET")
 
     def test_missing_url_is_not_found(self):
         response = self.client.get(reverse("filehost:oembed"))
@@ -468,15 +460,31 @@ class OembedViewTests(OembedTestBase):
                 self.assertEqual(fields["title"], uploaded_file.slug)
                 self.assertEqual((fields["width"], fields["height"]), ("800", "600"))
 
-    def test_unsupported_format_returns_nothing(self):
-        """
-        KNOWN BUG: handle_oembed has no branch for formats other than json and xml, so it falls off the end and
-        returns None (Django raises ValueError, a 500). The oembed spec says 501 Not Implemented.
-        """
+    def test_unsupported_format_is_not_implemented(self):
         uploaded_file = self.make_file()
-        with self.assertRaises(ValueError):
-            self.get_oembed(uploaded_file, format="yaml")
+        response = self.get_oembed(uploaded_file, format="yaml")
+        self.assertEqual(response.status_code, 501)
 
+    def test_urls_that_are_not_file_urls_are_not_found(self):
+        uploaded_file = self.make_file()
+        for url in ("", "/", "https://lfs.i54m.com/", "/uploads/",
+                    f"/uploads/{uploaded_file.slug}/delete/"):
+            with self.subTest(url=url):
+                response = self.get_oembed(uploaded_file, url=url)
+                self.assertEqual(response.status_code, 404)
+
+    def test_url_with_query_string_still_resolves(self):
+        uploaded_file = self.make_file()
+        response = self.get_oembed(uploaded_file, url=f"https://lfs.i54m.com/{uploaded_file.slug}/?utm=x")
+        self.assertEqual(response.status_code, 200)
+
+    def test_negative_max_sizes_are_a_bad_request(self):
+        uploaded_file = self.make_file()
+        for param in ("maxwidth", "maxheight"):
+            with self.subTest(param=param):
+                response = self.get_oembed(uploaded_file, **{param: -5})
+                self.assertEqual(response.status_code, 400)
+                
     # ------------------------------------------------------------------------------------------------------------ #
     #                                 access (check_uploaded_file as seen from oembed)                             #
     # ------------------------------------------------------------------------------------------------------------ #
