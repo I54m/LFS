@@ -7,6 +7,35 @@ from PIL import Image
 from dicttoxml import dicttoxml
 import json 
 
+
+def scaled_size(width: int, height: int, max_width: int, max_height: int):
+    if width <= 0:
+        raise ValueError("width must be a positive integer!")
+    if height <= 0:
+        raise ValueError("height must be a positive integer!")
+    if max_width < 0:
+        raise ValueError("max_width must be a positive integer!")
+    if max_height < 0:
+        raise ValueError("max_height must be a positive integer!")
+
+    scale = 1.0
+
+    if max_width:
+        scale = min(scale, max_width / width)
+    if max_height:
+        scale = min(scale, max_height / height)
+
+    if scale >= 1.0:
+        return (width, height)
+
+    new_width = max(1, round(width * scale))
+    new_height = max(1, round(height * scale))
+
+    return (new_width, new_height)
+    
+
+
+
 PROVIDER_NAME = "lfs.i54m.com"
 PROVIDER_URL = "https://lfs.i54m.com"
 
@@ -100,15 +129,7 @@ def build_oembed_dict(request: HttpRequest, uploaded_file: UploadedFile, max_wid
             img = Image.open(uploaded_file.file.path)
             img_width, img_height = img.size
             
-            if img_width > max_width or img_height > max_height:
-                # Resize image and save to a different temp location?
-                width = max_width
-                height = max_height
-                
-            if max_width == 0:
-                width = img_width
-            if max_height == 0:
-                height = img_height
+            width, height = scaled_size(img_width, img_height, max_width, max_height)
 
             # absolute_url = request.build_absolute_uri(uploaded_file.file.url)
 
