@@ -470,7 +470,7 @@ def handle_oembed(request: HttpRequest):
     slug = slug_from_file_url(url)
     if slug is None:
         return HttpResponseNotFound("The url provided does not point at an uploaded file!")  # 404 Not Found
-    status, uploaded_file = check_uploaded_file(slug, request)
+    status, uploaded_file = check_uploaded_file(slug, request, localise=False, display_messages=False)
     if status is not None:
         return status
     
