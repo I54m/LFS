@@ -26,6 +26,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase, override_settings
+from django.contrib.messages import get_messages
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
@@ -603,7 +604,7 @@ class OembedViewTests(OembedTestBase):
     #                                                    archived                                                  #
     # ------------------------------------------------------------------------------------------------------------ #
 
-    def test_archived_image_is_a_link_response(self):
+    def test_archived_image_is_a_link_response_with_no_side_effects(self):
         """
         An ARCHIVED image gets a 200 link response. The localise_file assertion is still true until step 4 stops the
         endpoint from triggering de-archiving, flip it to assert_not_called() then.
@@ -613,4 +614,14 @@ class OembedViewTests(OembedTestBase):
             response = self.get_oembed(uploaded_file)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)["type"], "link")
-        localise_file.delay.assert_called_once_with(uploaded_file.slug)
+        localise_file.delay.assert_not_called()
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
+        uploaded_file.refresh_from_db()
+        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
+
+    def test_moving_image_queues_no_messages(self):
+        uploaded_file = self.make_file(state=UploadedFile.State.MOVING)
+        response = self.get_oembed(uploaded_file)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["type"], "link")
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
