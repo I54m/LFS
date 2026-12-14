@@ -70,10 +70,11 @@ class OembedTestBase(TestCase):
         self.admin_user = ApiUser.objects.create_superuser(username="oembed_admin", password="password")
 
     def make_file(self, file_type=UploadedFile.FileType.IMAGE, size=(800, 600), access=UploadedFile.Access.PUBLIC,
-                  state=UploadedFile.State.LOCAL, uploader=None):
+                  state=UploadedFile.State.LOCAL, uploader=None, store_dimensions=True):
         """
         Create a real UploadedFile whose file is a PNG of the given size. file_type is forced afterwards so the tests do
-        not depend on the host's mime type database.
+        not depend on the host's mime type database. For IMAGE files the size is also stored in image_width/image_height
+        (like create_thumbnail does) unless store_dimensions=False.
         """
         buffer = io.BytesIO()
         Image.new("RGB", size, "red").save(buffer, "PNG")
@@ -84,18 +85,31 @@ class OembedTestBase(TestCase):
             access=access,
             uploader=uploader,
         )
-        UploadedFile.objects.filter(pk=uploaded_file.pk).update(file_type=file_type)
+        updates = {"file_type": file_type}
+        if store_dimensions and file_type == UploadedFile.FileType.IMAGE:
+            updates.update(image_width=size[0], image_height=size[1])
+        UploadedFile.objects.filter(pk=uploaded_file.pk).update(**updates)
         uploaded_file.refresh_from_db()
         if state == UploadedFile.State.ARCHIVED:
             # What archiving leaves behind: row marked ARCHIVED, local file gone
             uploaded_file.file.delete(save=False)
             uploaded_file.state = UploadedFile.State.ARCHIVED
             uploaded_file.save()
+        elif state == UploadedFile.State.MOVING:
+            # What a file stuck mid-move looks like: marked MOVING, local file still there
+            uploaded_file.state = UploadedFile.State.MOVING
+            uploaded_file.save()
         return uploaded_file
 
-    def add_thumbnail(self, uploaded_file, size=(256, 192)):
+    def add_thumbnail(self, uploaded_file, size=(256, 192), store_dimensions=True):
+        """
+        Attach a real jpeg thumbnail. store_dimensions=False mimics the fallback svg thumbnails, which have a file but no
+        stored width/height.
+        """
         buffer = io.BytesIO()
         Image.new("RGB", size, "blue").save(buffer, "JPEG")
+        if store_dimensions:
+            uploaded_file.thumbnail_width, uploaded_file.thumbnail_height = size
         uploaded_file.thumbnail.save(f"{uploaded_file.slug}.jpeg", ContentFile(buffer.getvalue()), save=True)
         return uploaded_file
 
@@ -135,16 +149,12 @@ class OembedBuilderTests(OembedTestBase):
         self.assertEqual(response["author_url"], oembed.AUTHOR_URL)
         self.assertEqual(response["url"], self.abs_url(self.request, "filehost:fetch-file-raw", uploaded_file))
 
-    def test_numbers_are_sent_as_strings(self):
-        """
-        KNOWN QUIRK: the oembed spec wants numbers for width and height, they are strings today
-        """
+    def test_dimensions_are_numbers(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-        self.assertEqual(response["width"], "800")
-        self.assertEqual(response["height"], "600")
-        self.assertIsInstance(response["width"], str)
-        self.assertIsInstance(response["height"], str)
+        self.assertEqual((response["width"], response["height"]), (800, 600))
+        self.assertIsInstance(response["width"], int)
+        self.assertIsInstance(response["height"], int)
 
     def test_image_with_thumbnail_includes_thumbnail_fields(self):
         uploaded_file = self.add_thumbnail(self.make_file(), size=(256, 192))
@@ -154,8 +164,8 @@ class OembedBuilderTests(OembedTestBase):
         self.assertEqual(set(response.keys()), BASE_KEYS | {"url", "width", "height",
                                                             "thumbnail_url", "thumbnail_width", "thumbnail_height"})
         self.assertEqual(response["thumbnail_url"], self.abs_url(self.request, "filehost:fetch-file-thumbnail", uploaded_file))
-        self.assertEqual(response["thumbnail_width"], "256")
-        self.assertEqual(response["thumbnail_height"], "192")
+        self.assertEqual(response["thumbnail_width"], 256)
+        self.assertEqual(response["thumbnail_height"], 192)
 
     def test_image_without_thumbnail_has_no_thumbnail_fields(self):
         uploaded_file = self.make_file()
@@ -189,36 +199,40 @@ class OembedBuilderTests(OembedTestBase):
     def test_no_max_size_returns_original_size(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-        self.assertEqual((response["width"], response["height"]), ("800", "600"))
+        self.assertEqual((response["width"], response["height"]), (800, 600))
 
     def test_image_larger_than_both_maximums_is_set_to_the_maximums(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
-        self.assertEqual((response["width"], response["height"]), ("400", "300"))
+        self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_resizing_respects_aspect_ratio_when_only_one_maximum_is_given(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 0)
-        self.assertEqual((response["width"], response["height"]), ("400", "300"))
+        self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_resizing_does_not_upscale_the_other_dimension(self):
         uploaded_file = self.make_file(size=(800, 600))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 700)
-        self.assertEqual((response["width"], response["height"]), ("400", "300"))
+        self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_image_smaller_than_the_maximums_succeeds(self):
         uploaded_file = self.make_file(size=(100, 100))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 500)
-        self.assertEqual((response["width"], response["height"]), ("100", "100"))
+        self.assertEqual((response["width"], response["height"]), (100, 100))
 
-    def test_archived_image_crashes_because_the_local_file_is_gone(self):
-        """
-        KNOWN BUG: Image.open() is called on the local file even for ARCHIVED files. The model stores image_width
-        and image_height so the file does not need opening.
-        """
-        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
-        with self.assertRaises(ValueError):
-            oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+    def test_non_local_images_are_links_with_thumbnail_fields(self):
+        for state in (UploadedFile.State.ARCHIVED, UploadedFile.State.MOVING):
+            with self.subTest(state=state):
+                oembed.CACHED_OEMBED_DICT.clear()
+                uploaded_file = self.add_thumbnail(self.make_file(state=state), size=(256, 192))
+
+                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+                self.assertEqual(response["type"], "link")
+                self.assertEqual(set(response.keys()),
+                                 BASE_KEYS | {"thumbnail_url", "thumbnail_width", "thumbnail_height"})
+                self.assertEqual((response["thumbnail_width"], response["thumbnail_height"]), (256, 192))
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                    cache                                                     #
@@ -233,15 +247,26 @@ class OembedBuilderTests(OembedTestBase):
         self.assertEqual(cached_response, response)
         self.assertLessEqual(last_accessed, timezone.now())
 
-    def test_cache_hit_does_not_open_the_image_again(self):
+    def test_building_a_response_never_opens_the_image_file(self):
         uploaded_file = self.make_file()
-        with mock.patch.object(oembed.Image, "open", wraps=Image.open) as image_open:
+        with mock.patch.object(Image, "open") as image_open:
             oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-            self.assertEqual(image_open.call_count, 1)
-            status, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-            self.assertEqual(image_open.call_count, 1)
-        self.assertIsNone(status)
-        self.assertEqual(response["type"], "photo")
+            oembed.CACHED_OEMBED_DICT.clear()  # force a second build, not a cache hit
+            oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        image_open.assert_not_called()
+
+    def test_cache_hit_returns_the_stale_cached_response(self):
+        """
+        KNOWN BUG (until the cache is removed in step 5): the cached response is returned even after the row changed
+        """
+        uploaded_file = self.make_file(size=(800, 600))
+        oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=1, image_height=1)
+        uploaded_file.refresh_from_db()
+
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+        self.assertEqual((response["width"], response["height"]), (800, 600))
 
     def test_cache_hit_refreshes_last_accessed(self):
         uploaded_file = self.make_file()
@@ -262,7 +287,7 @@ class OembedBuilderTests(OembedTestBase):
 
         _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="second")
 
-        self.assertEqual((second["width"], second["height"]), ("400", "300"))
+        self.assertEqual((second["width"], second["height"]), (400, 300))
         self.assertEqual(second["referrer"], "first")
         self.assertEqual(second, first)
 
@@ -303,7 +328,7 @@ class OembedBuilderTests(OembedTestBase):
         self.assertEqual(parsed["title"], uploaded_file.slug)
         self.assertEqual(parsed["referrer"], "r")
         self.assertEqual(parsed["cache_age"], 3600)
-        self.assertEqual(parsed["width"], "800")
+        self.assertEqual(parsed["width"], 800)
         self.assertIn("thumbnail_url", parsed)
 
     def test_build_oembed_xml(self):
@@ -331,6 +356,54 @@ class OembedBuilderTests(OembedTestBase):
         json_fields = {key: str(value) for key, value in json.loads(json_body).items()}
         self.assertEqual(xml_fields, json_fields)
 
+    def test_dimensions_come_from_the_database_not_the_file(self):
+        uploaded_file = self.make_file(size=(800, 600))  # the real file is 800x600
+        UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=640, image_height=480)
+        uploaded_file.refresh_from_db()
+
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+        self.assertEqual(response["type"], "photo")
+        self.assertEqual((response["width"], response["height"]), (640, 480))
+
+    def test_image_without_both_stored_dimensions_is_a_link(self):
+        cases = {
+            "neither stored":  dict(store_dimensions=False),
+            "only width":      dict(image_width=640, image_height=None),
+            "only height":     dict(image_width=None, image_height=480),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                oembed.CACHED_OEMBED_DICT.clear()
+                uploaded_file = self.make_file(store_dimensions=case.pop("store_dimensions", True))
+                if case:
+                    UploadedFile.objects.filter(pk=uploaded_file.pk).update(**case)
+                    uploaded_file.refresh_from_db()
+
+                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+                self.assertEqual(response["type"], "link")
+                for key in ("url", "width", "height"):
+                    self.assertNotIn(key, response)
+
+    def test_thumbnail_fields_are_all_or_nothing(self):
+        """
+        A thumbnail file with no stored dimensions (the svg fallback) must not produce thumbnail_url on its own:
+        the oembed spec says that if any thumbnail field is present all three must be
+        """
+        uploaded_file = self.add_thumbnail(self.make_file(), store_dimensions=False)
+        self.assertTrue(uploaded_file.has_thumbnail)
+
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+        for key in ("thumbnail_url", "thumbnail_width", "thumbnail_height"):
+            self.assertNotIn(key, response)
+
+    def test_small_image_with_only_one_large_maximum_is_not_upscaled(self):
+        uploaded_file = self.make_file(size=(100, 100))
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 0)
+        self.assertEqual((response["width"], response["height"]), (100, 100))
+
 
 ######################################################################################################################
 #                                      handle_oembed (through the test client)                                       #
@@ -357,7 +430,7 @@ class OembedViewTests(OembedTestBase):
         self.assertEqual(body["type"], "photo")
         self.assertEqual(body["title"], uploaded_file.slug)
         self.assertEqual(body["url"], f"http://testserver{reverse('filehost:fetch-file-raw', args=[uploaded_file.slug])}")
-        self.assertEqual((body["width"], body["height"]), ("800", "600"))
+        self.assertEqual((body["width"], body["height"]), (800, 600))
 
     def test_format_is_case_insensitive(self):
         uploaded_file = self.make_file()
@@ -386,7 +459,7 @@ class OembedViewTests(OembedTestBase):
         response = self.get_oembed(uploaded_file, maxwidth=400, maxheight=300, referrer="https://example.test")
 
         body = json.loads(response.content)
-        self.assertEqual((body["width"], body["height"]), ("400", "300"))
+        self.assertEqual((body["width"], body["height"]), (400, 300))
         self.assertEqual(body["referrer"], "https://example.test")
 
     def test_non_image_types_return_link_and_video(self):
@@ -530,13 +603,14 @@ class OembedViewTests(OembedTestBase):
     #                                                    archived                                                  #
     # ------------------------------------------------------------------------------------------------------------ #
 
-    def test_archived_image_requests_de_archiving_then_crashes(self):
+    def test_archived_image_is_a_link_response(self):
         """
-        KNOWN BUGS: an oembed request for an ARCHIVED file queues a localise_file task (a link preview bot can
-        trigger de-archiving), then the oembed builder tries to open the missing local file and raises.
+        An ARCHIVED image gets a 200 link response. The localise_file assertion is still true until step 4 stops the
+        endpoint from triggering de-archiving, flip it to assert_not_called() then.
         """
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
         with mock.patch.object(tasks, "localise_file") as localise_file:
-            with self.assertRaises(ValueError):
-                self.get_oembed(uploaded_file)
+            response = self.get_oembed(uploaded_file)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["type"], "link")
         localise_file.delay.assert_called_once_with(uploaded_file.slug)
