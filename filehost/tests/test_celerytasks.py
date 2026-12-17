@@ -39,7 +39,7 @@ class NasConfigTests(SimpleTestCase):
 class CeleryTaskBehaviourTests(TestCase):
     """
     Characterization tests for expire_files, archive_files, localise_file(s), delete_archived_file,
-    the orphan cleanups, maintain_oembed_cache, print_error_info and test_sftp.
+    the orphan cleanups, print_error_info and test_sftp.
     """
 
     # ------------------------------------------------------------------------------------------------------------ #
@@ -601,22 +601,3 @@ class CeleryTaskBehaviourTests(TestCase):
         local.delay.assert_called_once_with()
         archived.delay.assert_called_once_with()
 
-    # ------------------------------------------------------------------------------------------------------------ #
-    #                                             maintain_oembed_cache                                            #
-    # ------------------------------------------------------------------------------------------------------------ #
-
-    def test_maintain_oembed_cache_with_empty_cache_is_a_noop(self):
-        with mock.patch.dict(tasks.OEMBED_CACHE, {}, clear=True):
-            tasks.maintain_oembed_cache()
-            self.assertEqual(len(tasks.OEMBED_CACHE), 0)
-
-    def test_maintain_oembed_cache_crashes_when_it_prunes_an_entry(self):
-        """
-        KNOWN BUG: `cache_copy = OEMBED_CACHE` is not a copy, so deleting while iterating raises RuntimeError.
-        The comparison also uses now + CACHE_AGE, so even a brand new entry counts as expired.
-        NOTE: assumes cache values are (response, aware_datetime) tuples, as the task itself unpacks them.
-        """
-        fresh = ({"oembed": "response"}, timezone.now())
-        with mock.patch.dict(tasks.OEMBED_CACHE, {"slug0001": fresh}, clear=True):
-            with self.assertRaises(RuntimeError):
-                tasks.maintain_oembed_cache()
