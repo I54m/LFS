@@ -1,6 +1,5 @@
 from django.http import HttpRequest
 from django.core.serializers.json import DjangoJSONEncoder
-from django.utils import timezone
 from django.urls import reverse
 from .models import UploadedFile
 from dicttoxml import dicttoxml
@@ -52,10 +51,6 @@ AUTHOR_NAME = "I54m"
 AUTHOR_URL = "https://i54m.com"
 
 CACHE_AGE = 3600
-
-CACHED_OEMBED_DICT = {
-    "slug": ("dict_response", "last_accessed")
-}
 
 # {
 #    "version": "1.0",
@@ -111,15 +106,6 @@ CACHED_OEMBED_DICT = {
 
 # TODO oembed other file types than just video and image
 def build_oembed_dict(request: HttpRequest, uploaded_file: UploadedFile, max_width, max_height, referrer=""):
-
-    # Check cache for response and if response is cached then return the cached response and update last_accessed
-    if uploaded_file.slug in CACHED_OEMBED_DICT.keys():
-        resp, last_accessed = CACHED_OEMBED_DICT[uploaded_file.slug]
-        CACHED_OEMBED_DICT[uploaded_file.slug] = (resp, timezone.now())
-        return None, resp
-    
-    # Response is not cached, create a new one...
-
     oembed_response = {
         "version": "1.0",
         "provider_name": f"{PROVIDER_NAME}",
@@ -158,8 +144,6 @@ def build_oembed_dict(request: HttpRequest, uploaded_file: UploadedFile, max_wid
     # Add thumbnail and dimensions to the reponse, if available
     oembed_response |= _thumbnail_fields(request, uploaded_file)
 
-    # Cache the oembed response then return the response
-    CACHED_OEMBED_DICT[uploaded_file.slug] = (oembed_response, timezone.now())
     return None, oembed_response
 
 
