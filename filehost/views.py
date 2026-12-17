@@ -500,16 +500,11 @@ def handle_oembed(request: HttpRequest):
         return HttpResponse(reason="max_height must not be negative integer!", status=400) # 400 Bad Request
 
     if resp_format == 'json':
-        status, resp = oembed.build_oembed_json(request, uploaded_file, max_width, max_height, referrer)
-        if status is not None:
-            return status
-        else:
-            return _with_cache_headers(HttpResponse(content=resp, content_type='application/json', status=200), uploaded_file) # 200 OK
+        resp = oembed.build_oembed_json(request, uploaded_file, max_width, max_height, referrer)
+        return _with_cache_headers(HttpResponse(content=resp, content_type='application/json', status=200), uploaded_file) # 200 OK
 
     if resp_format == 'xml':
-        status, resp = oembed.build_oembed_xml(request, uploaded_file, max_width, max_height, referrer)
-        if status is not None:
-            return status
+        resp = oembed.build_oembed_xml(request, uploaded_file, max_width, max_height, referrer)
         return _with_cache_headers(HttpResponse(content=resp, content_type='text/xml', status=200), uploaded_file) # 200 OK
 
     return HttpResponse(status=501, reason="Unsupported format") # 501 Not Implemented

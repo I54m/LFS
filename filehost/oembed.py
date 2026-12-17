@@ -5,6 +5,14 @@ from .models import UploadedFile
 from dicttoxml import dicttoxml
 import json 
 
+PROVIDER_NAME = "lfs.i54m.com"
+PROVIDER_URL = "https://lfs.i54m.com"
+
+AUTHOR_NAME = "I54m"
+AUTHOR_URL = "https://i54m.com"
+
+CACHE_AGE = 3600
+
 
 def scaled_size(width: int, height: int, max_width: int, max_height: int):
     if width <= 0:
@@ -40,71 +48,8 @@ def _thumbnail_fields(request, uploaded_file):
         }
     else:
         return {}
-    
 
-
-
-PROVIDER_NAME = "lfs.i54m.com"
-PROVIDER_URL = "https://lfs.i54m.com"
-
-AUTHOR_NAME = "I54m"
-AUTHOR_URL = "https://i54m.com"
-
-CACHE_AGE = 3600
-
-# {
-#    "version": "1.0",
-#    "type": "rich",
-
-#    "provider_name": "FWD:Everyone",
-#    "provider_url": "https://www.fwdeveryone.com"
-
-#    "author_name": "Alex Krupp",
-#    "author_url": "https://www.fwdeveryone.com/u/alex3917",
-
-#     "html": "<iframe src=\"https://oembed.fwdeveryone.com?thread-id=e8RFukWTS5Wo54fBNbZ2yQ\" width=\"700\" height=\"825\" scrolling=\"yes\" frameborder=\"0\" allowfullscreen></iframe>",
-#     "width": 700,
-#     "height": 825,
-
-#     "thumbnail_url": "https://ddc2txxlo9fx3.cloudfront.net/static/fwd_media_preview.png",
-#     "thumbnail_width": 280,
-#     "thumbnail_height": 175,
-
-#     "referrer": "",
-#     "cache_age": 3600,        
-# }
-
-# {
-# 	"version": "1.0",
-# 	"type": "photo",
-# 	"width": 240,
-# 	"height": 160,
-# 	"title": "ZB8T0193",
-# 	"url": "http://farm4.static.flickr.com/3123/2341623661_7c99f48bbf_m.jpg",
-# 	"author_name": "Bees",
-# 	"author_url": "http://www.flickr.com/photos/bees/",
-# 	"provider_name": "Flickr",
-# 	"provider_url": "http://www.flickr.com/"
-# }
-
-# {
-#   "version": "1.0",
-#   "type": "rich",
-#   "provider_name": "Imgur",
-#   "provider_url": "https://imgur.com",
-#   "width": 540,
-#   "height": 500,
-#   "html": "
-# <blockquote class=\"imgur-embed-pub\" lang=\"en\" data-id=\"EkJOFLl\">
-#   <a href=\"https://imgur.com/EkJOFLl\">15th link in the description.</a>
-# </blockquote>
-# <script async src=\"//s.imgur.com/min/embed.js\" charset=\"utf-8\"></script>
-# ",
-#   "author_name": "TheOneThatGotBanned",
-#   "author_url": "https://imgur.com/user/TheOneThatGotBanned"
-# }
-
-# TODO oembed other file types than just video and image
+# TODO oembed more file types
 def build_oembed_dict(request: HttpRequest, uploaded_file: UploadedFile, max_width, max_height, referrer=""):
     oembed_response = {
         "version": "1.0",
@@ -144,24 +89,16 @@ def build_oembed_dict(request: HttpRequest, uploaded_file: UploadedFile, max_wid
     # Add thumbnail and dimensions to the reponse, if available
     oembed_response |= _thumbnail_fields(request, uploaded_file)
 
-    return None, oembed_response
+    return oembed_response
 
 
 
 
 def build_oembed_json(request: HttpRequest, uploaded_file: UploadedFile, max_width, max_height, referrer=""):
-    status, dictionary = build_oembed_dict(request, uploaded_file, max_width, max_height, referrer)
-    # Check status and return if there was an error
-    if status is not None:
-        return status, None
     # Convert dict to JSON string then return
-    return None, json.dumps(dictionary, cls=DjangoJSONEncoder)
+    return json.dumps(build_oembed_dict(request, uploaded_file, max_width, max_height, referrer), cls=DjangoJSONEncoder)
     
 
 def build_oembed_xml(request: HttpRequest, uploaded_file: UploadedFile, max_width, max_height, referrer=""):
-    status, dictionary = build_oembed_dict(request, uploaded_file, max_width, max_height, referrer)
-    # Check status and return if there was an error
-    if status is not None:
-        return status, None
     # convert dictionary to XML String then return
-    return None, dicttoxml(dictionary, custom_root="oembed", attr_type=False)
+    return dicttoxml(build_oembed_dict(request, uploaded_file, max_width, max_height, referrer), custom_root="oembed", attr_type=False)
