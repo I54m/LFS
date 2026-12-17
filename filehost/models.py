@@ -7,7 +7,7 @@ from django.contrib import admin
 from django.urls import reverse
 from mimetypes import guess_type
 from i54m_apiuser.models import ApiUser
-import os, string, random
+import os, string, random, posixpath
 
 
 
@@ -38,7 +38,7 @@ def file_path(self, filename):
     if ext == 'gz':
         ext = 'tar.gz'
     filename = f"{self.slug}.{ext}"
-    path = os.path.join(self.upload_type, self.file_type, filename)
+    path = posixpath.join(self.upload_type, self.file_type, filename)
     self.file_path = path
     return path
 
