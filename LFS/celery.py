@@ -31,8 +31,3 @@ def setup_periodic_tasks(sender, **kwargs):
         crontab(minute=0, hour=0, day_of_week="Monday"),
         tasks.cleanup_orphaned_files_async(),
     )
-
-    sender.add_periodic_task(
-        crontab(minute=0),
-        tasks.maintain_oembed_cache,
-    )    
