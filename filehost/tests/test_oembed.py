@@ -36,7 +36,6 @@ from filehost.models import UploadedFile
 from i54m_apiuser.models import ApiUser
 
 # The module-level cache ships with a placeholder entry. Captured at import time, before any test touches the cache.
-INITIAL_CACHE_KEYS = set(oembed.CACHED_OEMBED_DICT.keys())
 
 BASE_KEYS = {
     "version", "provider_name", "provider_url", "author_name", "author_url",
@@ -60,11 +59,6 @@ class OembedTestBase(TestCase):
         create_thumbnail = mock.patch.object(tasks, "create_thumbnail")
         create_thumbnail.start()
         self.addCleanup(create_thumbnail.stop)
-
-        # The oembed cache is a module level dict shared by the whole process, start every test with an empty one
-        cache = mock.patch.dict(oembed.CACHED_OEMBED_DICT, {}, clear=True)
-        cache.start()
-        self.addCleanup(cache.stop)
 
         self.uploader = ApiUser.objects.create(username="oembed_uploader", password="password")
         self.other_user = ApiUser.objects.create(username="oembed_other", password="password")
@@ -187,11 +181,20 @@ class OembedBuilderTests(OembedTestBase):
         for file_type in (UploadedFile.FileType.TEXT, UploadedFile.FileType.AUDIO, UploadedFile.FileType.FILE,
                           UploadedFile.FileType.APPLICATION):
             with self.subTest(file_type=file_type):
-                oembed.CACHED_OEMBED_DICT.clear()
                 uploaded_file = self.make_file(file_type=file_type)
                 _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
                 self.assertEqual(set(response.keys()), BASE_KEYS)
                 self.assertEqual(response["type"], "link")
+
+    def test_thumbnail_fields_are_added_for_every_file_type(self):
+        expected_types = {UploadedFile.FileType.TEXT: "link", UploadedFile.FileType.VIDEO: "video"}
+        for file_type, expected_type in expected_types.items():
+            with self.subTest(file_type=file_type):
+                uploaded_file = self.add_thumbnail(self.make_file(file_type=file_type), size=(256, 192))
+                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+                self.assertEqual(response["type"], expected_type)
+                self.assertEqual(set(response.keys()),
+                                 BASE_KEYS | {"thumbnail_url", "thumbnail_width", "thumbnail_height"})
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                   sizing                                                     #
@@ -225,7 +228,6 @@ class OembedBuilderTests(OembedTestBase):
     def test_non_local_images_are_links_with_thumbnail_fields(self):
         for state in (UploadedFile.State.ARCHIVED, UploadedFile.State.MOVING):
             with self.subTest(state=state):
-                oembed.CACHED_OEMBED_DICT.clear()
                 uploaded_file = self.add_thumbnail(self.make_file(state=state), size=(256, 192))
 
                 _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
@@ -235,83 +237,13 @@ class OembedBuilderTests(OembedTestBase):
                                  BASE_KEYS | {"thumbnail_url", "thumbnail_width", "thumbnail_height"})
                 self.assertEqual((response["thumbnail_width"], response["thumbnail_height"]), (256, 192))
 
-    # ------------------------------------------------------------------------------------------------------------ #
-    #                                                    cache                                                     #
-    # ------------------------------------------------------------------------------------------------------------ #
-
-    def test_response_is_cached_per_slug(self):
-        uploaded_file = self.make_file()
-
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-
-        cached_response, last_accessed = oembed.CACHED_OEMBED_DICT[uploaded_file.slug]
-        self.assertEqual(cached_response, response)
-        self.assertLessEqual(last_accessed, timezone.now())
-
     def test_building_a_response_never_opens_the_image_file(self):
         uploaded_file = self.make_file()
         with mock.patch.object(Image, "open") as image_open:
             oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-            oembed.CACHED_OEMBED_DICT.clear()  # force a second build, not a cache hit
             oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         image_open.assert_not_called()
 
-    def test_cache_hit_returns_the_stale_cached_response(self):
-        """
-        KNOWN BUG (until the cache is removed in step 5): the cached response is returned even after the row changed
-        """
-        uploaded_file = self.make_file(size=(800, 600))
-        oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-        UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=1, image_height=1)
-        uploaded_file.refresh_from_db()
-
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-
-        self.assertEqual((response["width"], response["height"]), (800, 600))
-
-    def test_cache_hit_refreshes_last_accessed(self):
-        uploaded_file = self.make_file()
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-        stale = timezone.now() - timedelta(hours=1)
-        oembed.CACHED_OEMBED_DICT[uploaded_file.slug] = (response, stale)
-
-        oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
-
-        self.assertGreater(oembed.CACHED_OEMBED_DICT[uploaded_file.slug][1], stale)
-
-    def test_cache_ignores_max_sizes_and_referrer(self):
-        """
-        KNOWN BUG: the cache key is only the slug, so the first request's maxwidth/maxheight/referrer win
-        """
-        uploaded_file = self.make_file(size=(800, 600))
-        _, first = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300, referrer="first")
-
-        _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="second")
-
-        self.assertEqual((second["width"], second["height"]), (400, 300))
-        self.assertEqual(second["referrer"], "first")
-        self.assertEqual(second, first)
-
-    @override_settings(ALLOWED_HOSTS=["a.test", "b.test", "testserver"])
-    def test_cache_ignores_the_request_host(self):
-        """
-        KNOWN BUG: the absolute urls in a cached response point at whichever host asked first
-        """
-        uploaded_file = self.make_file()
-        first_request = RequestFactory().get("/oembed", HTTP_HOST="a.test")
-        second_request = RequestFactory().get("/oembed", HTTP_HOST="b.test")
-
-        oembed.build_oembed_dict(first_request, uploaded_file, 0, 0)
-        _, second = oembed.build_oembed_dict(second_request, uploaded_file, 0, 0)
-
-        self.assertTrue(second["url"].startswith("http://a.test/"))
-
-    def test_module_cache_starts_with_a_placeholder_entry(self):
-        """
-        KNOWN BUG: the dict ships with a fake "slug" entry. In the Celery worker that is the only entry, and its
-        "last_accessed" is a string, not a datetime.
-        """
-        self.assertEqual(INITIAL_CACHE_KEYS, {"slug"})
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                json and xml wrappers                                         #
@@ -375,7 +307,6 @@ class OembedBuilderTests(OembedTestBase):
         }
         for name, case in cases.items():
             with self.subTest(name):
-                oembed.CACHED_OEMBED_DICT.clear()
                 uploaded_file = self.make_file(store_dimensions=case.pop("store_dimensions", True))
                 if case:
                     UploadedFile.objects.filter(pk=uploaded_file.pk).update(**case)
@@ -404,6 +335,38 @@ class OembedBuilderTests(OembedTestBase):
         uploaded_file = self.make_file(size=(100, 100))
         _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 0)
         self.assertEqual((response["width"], response["height"]), (100, 100))
+
+    def test_max_sizes_are_respected_on_every_request(self):
+        uploaded_file = self.make_file(size=(800, 600))
+        _, first = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
+        _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        self.assertEqual((first["width"], first["height"]), (400, 300))
+        self.assertEqual((second["width"], second["height"]), (800, 600))
+
+    def test_referrer_is_echoed_per_request(self):
+        uploaded_file = self.make_file()
+        _, first = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="first")
+        _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="second")
+        self.assertEqual(first["referrer"], "first")
+        self.assertEqual(second["referrer"], "second")
+
+    @override_settings(ALLOWED_HOSTS=["a.test", "b.test", "testserver"])
+    def test_urls_follow_the_request_host(self):
+        uploaded_file = self.make_file()
+        _, first = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="a.test"), uploaded_file, 0, 0)
+        _, second = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="b.test"), uploaded_file, 0, 0)
+        self.assertTrue(first["url"].startswith("http://a.test/"))
+        self.assertTrue(second["url"].startswith("http://b.test/"))
+
+    def test_response_reflects_changes_to_the_row(self):
+        uploaded_file = self.make_file(size=(800, 600))
+        oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=640, image_height=480)
+        uploaded_file.refresh_from_db()
+
+        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+
+        self.assertEqual((response["width"], response["height"]), (640, 480))
 
 
 ######################################################################################################################
@@ -587,18 +550,48 @@ class OembedViewTests(OembedTestBase):
         self.client.force_login(self.other_user)
         self.assertEqual(self.get_oembed(uploaded_file).status_code, 500)
 
-    def test_cached_response_does_not_bypass_access_checks(self):
-        """
-        The access check runs before the cache is consulted, so a private file's cached response is not handed to
-        someone who may not see it
-        """
+    def test_access_is_checked_on_every_request(self):
         uploaded_file = self.make_file(access=UploadedFile.Access.PRIVATE, uploader=self.uploader)
         self.client.force_login(self.uploader)
         self.assertEqual(self.get_oembed(uploaded_file).status_code, 200)
-        self.assertIn(uploaded_file.slug, oembed.CACHED_OEMBED_DICT)
 
         self.client.logout()
         self.assertEqual(self.get_oembed(uploaded_file).status_code, 302)
+
+    def test_public_file_response_is_publicly_cacheable(self):
+        uploaded_file = self.make_file(access=UploadedFile.Access.PUBLIC, uploader=self.uploader)
+        for format_value in ("json", "xml"):
+            with self.subTest(format=format_value):
+                response = self.get_oembed(uploaded_file, format=format_value)
+                self.assertEqual(response.status_code, 200)
+                cache_control = response["Cache-Control"]
+                self.assertIn(f"max-age={oembed.CACHE_AGE}", cache_control)
+                self.assertIn("public", cache_control)
+                self.assertNotIn("private", cache_control)
+
+    def test_non_public_file_responses_are_private(self):
+        self.client.force_login(self.uploader)
+        for access in (UploadedFile.Access.MEMBERS_ONLY, UploadedFile.Access.PRIVATE):
+            with self.subTest(access=access):
+                uploaded_file = self.make_file(access=access, uploader=self.uploader)
+                response = self.get_oembed(uploaded_file)
+                self.assertEqual(response.status_code, 200)
+                cache_control = response["Cache-Control"]
+                self.assertIn(f"max-age={oembed.CACHE_AGE}", cache_control)
+                self.assertIn("private", cache_control)
+                self.assertNotIn("public", cache_control)
+
+    def test_error_and_redirect_responses_are_not_given_a_max_age(self):
+        public = self.make_file(uploader=self.uploader)
+        private = self.make_file(access=UploadedFile.Access.PRIVATE, uploader=self.uploader)
+        responses = {
+            "404": self.client.get(reverse("filehost:oembed"), {"url": "http://testserver/nosuchsl/"}),
+            "400": self.get_oembed(public, maxwidth="abc"),
+            "302": self.get_oembed(private),  # anonymous, redirected to login
+        }
+        for name, response in responses.items():
+            with self.subTest(status=name):
+                self.assertNotIn("max-age", response.get("Cache-Control", ""))
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                    archived                                                  #
