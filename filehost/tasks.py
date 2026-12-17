@@ -1,8 +1,6 @@
 from celery import shared_task
 import paramiko, os, traceback, shutil
 from filehost.models import UploadedFile
-from filehost.oembed import CACHED_OEMBED_DICT as OEMBED_CACHE
-from filehost.oembed import CACHE_AGE
 from django.utils import timezone
 from django.conf import settings
 from stat import S_ISREG
@@ -431,18 +429,6 @@ def test_sftp(debug=True):
         print(f"Testing sftp connection has failed: {e}")
         print_error_info(e, transport)
         return False
-
-
-@shared_task
-def maintain_oembed_cache():
-    """
-    Task to make sure that we remove items that have been in the oembed cache for too long
-    """
-    cache_copy = OEMBED_CACHE # to prevent altering the cache while iterating through it
-    for slug in cache_copy.keys():
-        response, last_accessed = OEMBED_CACHE[slug]
-        if last_accessed <= (timezone.now() + timezone.timedelta(seconds=CACHE_AGE)):
-            del OEMBED_CACHE[slug]
 
 
 @shared_task
