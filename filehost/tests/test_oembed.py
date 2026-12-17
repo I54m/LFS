@@ -129,9 +129,8 @@ class OembedBuilderTests(OembedTestBase):
     def test_image_response_shape(self):
         uploaded_file = self.make_file(size=(800, 600))
 
-        status, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="https://example.test")
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="https://example.test")
 
-        self.assertIsNone(status)
         self.assertEqual(set(response.keys()), BASE_KEYS | {"url", "width", "height"})
         self.assertEqual(response["version"], "1.0")
         self.assertEqual(response["type"], "photo")
@@ -146,7 +145,7 @@ class OembedBuilderTests(OembedTestBase):
 
     def test_dimensions_are_numbers(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         self.assertEqual((response["width"], response["height"]), (800, 600))
         self.assertIsInstance(response["width"], int)
         self.assertIsInstance(response["height"], int)
@@ -154,7 +153,7 @@ class OembedBuilderTests(OembedTestBase):
     def test_image_with_thumbnail_includes_thumbnail_fields(self):
         uploaded_file = self.add_thumbnail(self.make_file(), size=(256, 192))
 
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
         self.assertEqual(set(response.keys()), BASE_KEYS | {"url", "width", "height",
                                                             "thumbnail_url", "thumbnail_width", "thumbnail_height"})
@@ -164,7 +163,7 @@ class OembedBuilderTests(OembedTestBase):
 
     def test_image_without_thumbnail_has_no_thumbnail_fields(self):
         uploaded_file = self.make_file()
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         for key in ("thumbnail_url", "thumbnail_width", "thumbnail_height"):
             self.assertNotIn(key, response)
 
@@ -173,7 +172,7 @@ class OembedBuilderTests(OembedTestBase):
         KNOWN GAP: video is not implemented (TODO in oembed.py), only the type is set
         """
         uploaded_file = self.make_file(file_type=UploadedFile.FileType.VIDEO)
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         self.assertEqual(set(response.keys()), BASE_KEYS)
         self.assertEqual(response["type"], "video")
 
@@ -182,7 +181,7 @@ class OembedBuilderTests(OembedTestBase):
                           UploadedFile.FileType.APPLICATION):
             with self.subTest(file_type=file_type):
                 uploaded_file = self.make_file(file_type=file_type)
-                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+                response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
                 self.assertEqual(set(response.keys()), BASE_KEYS)
                 self.assertEqual(response["type"], "link")
 
@@ -191,7 +190,7 @@ class OembedBuilderTests(OembedTestBase):
         for file_type, expected_type in expected_types.items():
             with self.subTest(file_type=file_type):
                 uploaded_file = self.add_thumbnail(self.make_file(file_type=file_type), size=(256, 192))
-                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+                response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
                 self.assertEqual(response["type"], expected_type)
                 self.assertEqual(set(response.keys()),
                                  BASE_KEYS | {"thumbnail_url", "thumbnail_width", "thumbnail_height"})
@@ -202,27 +201,27 @@ class OembedBuilderTests(OembedTestBase):
 
     def test_no_max_size_returns_original_size(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         self.assertEqual((response["width"], response["height"]), (800, 600))
 
     def test_image_larger_than_both_maximums_is_set_to_the_maximums(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
         self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_resizing_respects_aspect_ratio_when_only_one_maximum_is_given(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 0)
         self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_resizing_does_not_upscale_the_other_dimension(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 700)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 400, 700)
         self.assertEqual((response["width"], response["height"]), (400, 300))
 
     def test_image_smaller_than_the_maximums_succeeds(self):
         uploaded_file = self.make_file(size=(100, 100))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 500)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 500)
         self.assertEqual((response["width"], response["height"]), (100, 100))
 
     def test_non_local_images_are_links_with_thumbnail_fields(self):
@@ -230,7 +229,7 @@ class OembedBuilderTests(OembedTestBase):
             with self.subTest(state=state):
                 uploaded_file = self.add_thumbnail(self.make_file(state=state), size=(256, 192))
 
-                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+                response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
                 self.assertEqual(response["type"], "link")
                 self.assertEqual(set(response.keys()),
@@ -252,9 +251,8 @@ class OembedBuilderTests(OembedTestBase):
     def test_build_oembed_json(self):
         uploaded_file = self.add_thumbnail(self.make_file(size=(800, 600)))
 
-        status, body = oembed.build_oembed_json(self.request, uploaded_file, 0, 0, referrer="r")
+        body = oembed.build_oembed_json(self.request, uploaded_file, 0, 0, referrer="r")
 
-        self.assertIsNone(status)
         self.assertIsInstance(body, str)
         parsed = json.loads(body)
         self.assertEqual(parsed["type"], "photo")
@@ -267,9 +265,8 @@ class OembedBuilderTests(OembedTestBase):
     def test_build_oembed_xml(self):
         uploaded_file = self.make_file(size=(800, 600))
 
-        status, body = oembed.build_oembed_xml(self.request, uploaded_file, 0, 0)
+        body = oembed.build_oembed_xml(self.request, uploaded_file, 0, 0)
 
-        self.assertIsNone(status)
         self.assertIsInstance(body, bytes)
         root = ET.fromstring(body)
         self.assertEqual(root.tag, "oembed")
@@ -283,8 +280,8 @@ class OembedBuilderTests(OembedTestBase):
 
     def test_json_and_xml_describe_the_same_response(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, json_body = oembed.build_oembed_json(self.request, uploaded_file, 0, 0)
-        _, xml_body = oembed.build_oembed_xml(self.request, uploaded_file, 0, 0)
+        json_body = oembed.build_oembed_json(self.request, uploaded_file, 0, 0)
+        xml_body = oembed.build_oembed_xml(self.request, uploaded_file, 0, 0)
         xml_fields = {child.tag: child.text or "" for child in ET.fromstring(xml_body)}  # empty elements have text None
         json_fields = {key: str(value) for key, value in json.loads(json_body).items()}
         self.assertEqual(xml_fields, json_fields)
@@ -294,7 +291,7 @@ class OembedBuilderTests(OembedTestBase):
         UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=640, image_height=480)
         uploaded_file.refresh_from_db()
 
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
         self.assertEqual(response["type"], "photo")
         self.assertEqual((response["width"], response["height"]), (640, 480))
@@ -312,7 +309,7 @@ class OembedBuilderTests(OembedTestBase):
                     UploadedFile.objects.filter(pk=uploaded_file.pk).update(**case)
                     uploaded_file.refresh_from_db()
 
-                _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+                response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
                 self.assertEqual(response["type"], "link")
                 for key in ("url", "width", "height"):
@@ -326,35 +323,35 @@ class OembedBuilderTests(OembedTestBase):
         uploaded_file = self.add_thumbnail(self.make_file(), store_dimensions=False)
         self.assertTrue(uploaded_file.has_thumbnail)
 
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
         for key in ("thumbnail_url", "thumbnail_width", "thumbnail_height"):
             self.assertNotIn(key, response)
 
     def test_small_image_with_only_one_large_maximum_is_not_upscaled(self):
         uploaded_file = self.make_file(size=(100, 100))
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 500, 0)
         self.assertEqual((response["width"], response["height"]), (100, 100))
 
     def test_max_sizes_are_respected_on_every_request(self):
         uploaded_file = self.make_file(size=(800, 600))
-        _, first = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
-        _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        first = oembed.build_oembed_dict(self.request, uploaded_file, 400, 300)
+        second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
         self.assertEqual((first["width"], first["height"]), (400, 300))
         self.assertEqual((second["width"], second["height"]), (800, 600))
 
     def test_referrer_is_echoed_per_request(self):
         uploaded_file = self.make_file()
-        _, first = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="first")
-        _, second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="second")
+        first = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="first")
+        second = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0, referrer="second")
         self.assertEqual(first["referrer"], "first")
         self.assertEqual(second["referrer"], "second")
 
     @override_settings(ALLOWED_HOSTS=["a.test", "b.test", "testserver"])
     def test_urls_follow_the_request_host(self):
         uploaded_file = self.make_file()
-        _, first = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="a.test"), uploaded_file, 0, 0)
-        _, second = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="b.test"), uploaded_file, 0, 0)
+        first = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="a.test"), uploaded_file, 0, 0)
+        second = oembed.build_oembed_dict(RequestFactory().get("/oembed", HTTP_HOST="b.test"), uploaded_file, 0, 0)
         self.assertTrue(first["url"].startswith("http://a.test/"))
         self.assertTrue(second["url"].startswith("http://b.test/"))
 
@@ -364,7 +361,7 @@ class OembedBuilderTests(OembedTestBase):
         UploadedFile.objects.filter(pk=uploaded_file.pk).update(image_width=640, image_height=480)
         uploaded_file.refresh_from_db()
 
-        _, response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
+        response = oembed.build_oembed_dict(self.request, uploaded_file, 0, 0)
 
         self.assertEqual((response["width"], response["height"]), (640, 480))
 
