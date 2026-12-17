@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.utils.cache import patch_cache_control
 from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import render, redirect
 from django.urls import reverse, resolve, Resolver404
@@ -455,7 +456,14 @@ def slug_from_file_url(url: str):
         return None
     return match.kwargs["slug"]
 
-# http://flickr.com/services/oembed?url=http%3A//flickr.com/photos/bees/2362225867/&maxwidth=300&maxheight=400&format=json
+def _with_cache_headers(response, uploaded_file):
+    '''Public files can be cached by anyone, everything else only by the browser of the logged in user.'''
+    if uploaded_file.access == UploadedFile.Access.PUBLIC:
+        patch_cache_control(response, max_age=oembed.CACHE_AGE, public=True)
+    else:
+        patch_cache_control(response, max_age=oembed.CACHE_AGE, private=True)
+    return response
+
 def handle_oembed(request: HttpRequest):
     if not request.method == 'GET':
         return HttpResponseNotAllowed(["GET"])  # 405 Not Allowed
@@ -486,22 +494,22 @@ def handle_oembed(request: HttpRequest):
         return HttpResponse(reason="max_height is not a valid integer!", status=400) # 400 Bad Request
 
     if max_width < 0:
-        return HttpResponse(reason="max_width must be a positive integer!", status=400) # 400 Bad Request
+        return HttpResponse(reason="max_width must not be negative integer!", status=400) # 400 Bad Request
     
     if max_height < 0:
-        return HttpResponse(reason="max_height must be a positive integer!", status=400) # 400 Bad Request
+        return HttpResponse(reason="max_height must not be negative integer!", status=400) # 400 Bad Request
 
     if resp_format == 'json':
         status, resp = oembed.build_oembed_json(request, uploaded_file, max_width, max_height, referrer)
         if status is not None:
             return status
         else:
-            return HttpResponse(content=resp, content_type='application/json', status=200) # 200 OK
+            return _with_cache_headers(HttpResponse(content=resp, content_type='application/json', status=200), uploaded_file) # 200 OK
 
     if resp_format == 'xml':
         status, resp = oembed.build_oembed_xml(request, uploaded_file, max_width, max_height, referrer)
         if status is not None:
             return status
-        return HttpResponse(content=resp, content_type='text/xml', status=200) # 200 OK
+        return _with_cache_headers(HttpResponse(content=resp, content_type='text/xml', status=200), uploaded_file) # 200 OK
 
     return HttpResponse(status=501, reason="Unsupported format") # 501 Not Implemented
