@@ -1,9 +1,9 @@
 """
-Pure decision logic for orphaned file cleanup: no Django, NAS or filesystem access
+Pure decision logic for orphan cleanup: no Django, NAS or filesystem access, so it is easy to test.
 """
 import posixpath
 
-# The guard trips when there are more than this many orphans AND they are more than this share of all files
+# The guard always trips when no file at all matches a known slug. Otherwise it trips when there are more than this many orphans AND they are more than this share of all files
 MAX_ORPHANS_BEFORE_RATIO_CHECK = 10
 MAX_ORPHAN_RATIO = 0.10
 
@@ -23,6 +23,8 @@ def refusal_reason(orphan_count: int, candidate_count: int, known_count: int):
         return None
     if known_count == 0:
         return "the database returned no slugs at all"
+    if orphan_count == candidate_count:
+        return f"none of the {candidate_count} files match a known slug"
     ratio = orphan_count / candidate_count
     if orphan_count > MAX_ORPHANS_BEFORE_RATIO_CHECK and ratio > MAX_ORPHAN_RATIO:
         return f"{orphan_count} of {candidate_count} files ({ratio:.0%}) look orphaned"
