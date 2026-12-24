@@ -76,6 +76,7 @@ class CeleryTaskBehaviourTests(TestCase):
             NAS_PATH=NAS_TEST_PATH,
             PRIVATE_KEY_PATH="/fake/key",
             DJANGO_ENV="production",
+            ORPHAN_CLEANUP_DRY_RUN=False,
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -88,6 +89,14 @@ class CeleryTaskBehaviourTests(TestCase):
         mocked = patcher.start()
         self.addCleanup(patcher.stop)
         return mocked
+
+    def write_old_file(self, path):
+        """Create a file that is old enough for the local orphan cleanup to consider it"""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        old = timezone.now().timestamp() - tasks.ORPHAN_MIN_AGE_SECONDS - 60
+        os.utime(path, (old, old))
 
     def printed(self):
         return [c.args[0] for c in self.tasks_print.call_args_list if c.args]
@@ -504,8 +513,7 @@ class CeleryTaskBehaviourTests(TestCase):
         os.makedirs(thumb_dir, exist_ok=True)
         tracked_thumb = os.path.join(thumb_dir, f"{tracked.slug}.jpeg")
         for path in (orphan, tracked_thumb):
-            with open(path, "wb") as f:
-                f.write(b"x")
+            self.write_old_file(path)
 
         tasks.cleanup_orphaned_files_local()
 
@@ -513,20 +521,24 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertTrue(os.path.exists(tracked.file.path))
         self.assertTrue(os.path.exists(tracked_thumb))  # thumbnails are matched by slug too
 
-    def test_orphan_cleanup_local_also_deletes_files_outside_the_upload_type_directories(self):
-        """
-        KNOWN BUG: os.walk(MEDIA_ROOT, upload_type) passes upload_type as the `topdown` argument, so it walks the
-        whole MEDIA_ROOT (three times) instead of MEDIA_ROOT/<upload_type>.
-        """
-        stray_dir = os.path.join(self.media_root, "not_an_upload_type")
-        os.makedirs(stray_dir)
-        stray = os.path.join(stray_dir, "stray001.txt")
-        with open(stray, "wb") as f:
-            f.write(b"x")
+    def test_orphan_cleanup_local_ignores_files_outside_the_upload_type_directories(self):
+        stray = os.path.join(self.media_root, "not_an_upload_type", "stray001.txt")
+        self.make_file()
+        self.write_old_file(stray)
 
         tasks.cleanup_orphaned_files_local()
 
-        self.assertFalse(os.path.exists(stray))
+        self.assertTrue(os.path.exists(stray))
+
+    def test_orphan_cleanup_local_skips_new_files(self):
+        tracked = self.make_file()
+        new_file = os.path.join(os.path.dirname(tracked.file.path), "orphan01.txt")
+        with open(new_file, "wb") as handle:
+            handle.write(b"x")
+
+        tasks.cleanup_orphaned_files_local()
+
+        self.assertTrue(os.path.exists(new_file))
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                            Orphan cleanup - archived                                         #
@@ -552,52 +564,64 @@ class CeleryTaskBehaviourTests(TestCase):
             ],
         })
 
-        self.assertTrue(tasks.cleanup_orpahaned_files_archived())
+        self.assertTrue(tasks.cleanup_orphaned_files_archived())
 
         self.sftp.remove.assert_called_once_with("/nas/archive/API/TEXT/orphan01.txt")
 
-    def test_orphan_cleanup_archived_has_no_safety_guard(self):
-        """
-        KNOWN GAP: with an empty database every file on the NAS looks orphaned and all of them are deleted
-        """
-        self.assertEqual(UploadedFile.objects.count(), 0)
+    def test_orphan_cleanup_archived_refuses_when_database_is_empty(self):
         self.set_nas_listing({
-            "/nas/archive/API/TEXT": [self.nas_entry(f"file000{i}.txt") for i in range(3)],
+            "/nas/archive/API/TEXT": [self.nas_entry(f"file000{index}.txt") for index in range(3)],
         })
 
-        self.assertTrue(tasks.cleanup_orpahaned_files_archived())
+        self.assertFalse(tasks.cleanup_orphaned_files_archived())
 
-        self.assertEqual(self.sftp.remove.call_count, 3)
+        self.sftp.remove.assert_not_called()
 
-    def test_orphan_cleanup_archived_aborts_if_a_nas_directory_is_missing(self):
-        """
-        KNOWN BUG: a missing <upload_type>/<file_type> directory on the NAS aborts the whole run
-        """
+    def test_orphan_cleanup_archived_refuses_when_most_files_look_orphaned(self):
+        self.make_file(state=UploadedFile.State.ARCHIVED)
+        self.set_nas_listing({
+            "/nas/archive/API/TEXT": [self.nas_entry(f"file{index:04}.txt") for index in range(20)],
+        })
+
+        self.assertFalse(tasks.cleanup_orphaned_files_archived())
+
+        self.sftp.remove.assert_not_called()
+
+    def test_orphan_cleanup_archived_dry_run_deletes_nothing(self):
+        tracked = self.make_file(state=UploadedFile.State.ARCHIVED)
+        self.set_nas_listing({
+            "/nas/archive/API/TEXT": [self.nas_entry(f"{tracked.slug}.txt"), self.nas_entry("orphan01.txt")],
+        })
+
+        with mock.patch.object(tasks, "ORPHAN_CLEANUP_DRY_RUN", True):
+            self.assertTrue(tasks.cleanup_orphaned_files_archived())
+
+        self.sftp.remove.assert_not_called()
+
+    def test_orphan_cleanup_archived_skips_a_missing_nas_directory(self):
+        tracked = self.make_file(state=UploadedFile.State.ARCHIVED)
+
         def listdir_attr(path):
             if path == "/nas/archive/MANUAL/FILE":  # first directory visited
                 raise FileNotFoundError(path)
             if path == "/nas/archive/API/TEXT":
-                return [self.nas_entry("orphan01.txt")]
+                return [self.nas_entry(f"{tracked.slug}.txt"), self.nas_entry("orphan01.txt")]
             return []
         self.sftp.listdir_attr.side_effect = listdir_attr
 
-        self.assertFalse(tasks.cleanup_orpahaned_files_archived())
+        self.assertTrue(tasks.cleanup_orphaned_files_archived())
 
-        self.sftp.remove.assert_not_called()
+        self.sftp.remove.assert_called_once_with("/nas/archive/API/TEXT/orphan01.txt")
 
-    def test_orphan_cleanup_archived_needs_trailing_slash_on_nas_path(self):
-        """
-        Quirk: this task builds paths with NAS_PATH + ..., every other task uses os.path.join
-        """
+    def test_orphan_cleanup_archived_works_without_trailing_slash_on_nas_path(self):
         self.sftp.listdir_attr.return_value = []
         with mock.patch.object(tasks, "NAS_PATH", "/nas/archive"):
-            tasks.cleanup_orpahaned_files_archived()
-        self.sftp.listdir_attr.assert_any_call("/nas/archiveMANUAL/FILE")
+            tasks.cleanup_orphaned_files_archived()
+        self.sftp.listdir_attr.assert_any_call("/nas/archive/MANUAL/FILE")
 
     def test_cleanup_orphaned_files_async_triggers_both_cleanups(self):
         with mock.patch.object(tasks, "cleanup_orphaned_files_local") as local, \
-             mock.patch.object(tasks, "cleanup_orpahaned_files_archived") as archived:
+             mock.patch.object(tasks, "cleanup_orphaned_files_archived") as archived:
             tasks.cleanup_orphaned_files_async()
         local.delay.assert_called_once_with()
         archived.delay.assert_called_once_with()
-
