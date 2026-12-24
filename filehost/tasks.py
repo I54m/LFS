@@ -1,6 +1,7 @@
 from celery import shared_task
-import paramiko, os, traceback, shutil
+import paramiko, os, traceback, shutil, logging, posixpath, time
 from filehost.models import UploadedFile
+from filehost.orphans import find_orphans, refusal_reason
 from django.utils import timezone
 from django.conf import settings
 from stat import S_ISREG
@@ -12,6 +13,11 @@ from pathlib import Path
 
 cache_dir = Path(settings.BASE_DIR) / "cache" / "preview"
 
+logger = logging.getLogger(__name__)
+
+# Local files newer than this are never treated as orphans
+ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
+
 # Global Preview Manager Variable
 manager = None
 
@@ -21,15 +27,14 @@ env = environ.Env(DEBUG=(bool, False))
 # Load environment variables
 environ.Env.read_env(ENV_FILE)
 
-# # NAS connection details 
-# config = configparser.ConfigParser()
-# config.read_file(open(r'/usr/share/django/config/LFS/nas.cnf'))
-
+# NAS connection details
 NAS_HOST = env('NAS_HOST')
 NAS_SFTP_PORT = env.int('NAS_SFTP_PORT')
 NAS_USERNAME = env('NAS_USERNAME')
 NAS_PATH = env('NAS_PATH')
 PRIVATE_KEY_PATH = env('NAS_PRIVATE_KEY_PATH')
+# Orphan cleanup only logs what it would delete unless this is explicitly set to False
+ORPHAN_CLEANUP_DRY_RUN = env.bool('ORPHAN_CLEANUP_DRY_RUN', default=True)
 
 
 def print_error_info(e: Exception, transport: paramiko.Transport):
@@ -332,27 +337,67 @@ def delete_archived_file(slug: str):
         return False
     
     
+def _delete_orphans(label: str, candidates: list, remove) -> bool:
+    """
+    Works out which candidates are orphaned and removes them, unless the guard or dry-run mode says not to
+    """
+    # Load the slugs AFTER the files were listed, so that a file uploaded in between is still recognised
+    known_slugs = set(UploadedFile.objects.values_list('slug', flat=True))
+    orphans = find_orphans(candidates, known_slugs)
+
+    # In dry-run mode every orphan is logged, so the list can be reviewed even if the guard would refuse
+    if ORPHAN_CLEANUP_DRY_RUN:
+        for path in orphans:
+            logger.warning("Dry run, would delete orphaned %s file: %s", label, path)
+
+    reason = refusal_reason(len(orphans), len(candidates), len(known_slugs))
+    if reason is not None:
+        logger.error("Refusing to clean up orphaned %s files: %s", label, reason)
+        return False
+
+    if not ORPHAN_CLEANUP_DRY_RUN:
+        for path in orphans:
+            logger.warning("Deleting orphaned %s file: %s", label, path)
+            remove(path)
+    return True
+
+def _list_local_files() -> list:
+    """
+    Files under the upload_type directories that are old enough to be considered for cleanup
+    """
+    newest_allowed = time.time() - ORPHAN_MIN_AGE_SECONDS
+    candidates = []
+    for upload_type in UploadedFile.UploadType.TYPES:
+        for dirpath, dirs, files in os.walk(os.path.join(settings.MEDIA_ROOT, upload_type)):
+            for name in files:
+                full_path = os.path.join(dirpath, name)
+                # A new file can be on disk before its database row is committed
+                if os.path.getmtime(full_path) <= newest_allowed:
+                    candidates.append(full_path)
+    return candidates
+
+def _list_archived_files(sftp) -> list:
+    candidates = []
+    for upload_type in UploadedFile.UploadType.TYPES:
+        for file_type in UploadedFile.FileType.TYPES:
+            directory = posixpath.join(NAS_PATH, upload_type, file_type)
+            try:
+                entries = sftp.listdir_attr(directory)
+            except FileNotFoundError:
+                logger.info("Skipping missing NAS directory: %s", directory)
+                continue
+            candidates.extend(posixpath.join(directory, entry.filename) for entry in entries if S_ISREG(entry.st_mode))
+    return candidates
+
 @shared_task
 def cleanup_orphaned_files_local():
     """
     Task to make sure that we remove files from local storage that no longer have an UploadedFile instance related to them for various reasons
     """
-    # search through the upload_type directories in the media root to find all files
-    for upload_type in UploadedFile.UploadType.TYPES:
-        for dirpath, dirs, files in os.walk(settings.MEDIA_ROOT, upload_type):
-            for name in files:
-                # extract slug from file and check to see whether it matches an uploaded file
-                slug = name.split('.')[0]
-                if UploadedFile.objects.filter(slug=slug).count() > 0:
-                    continue
-                else:
-                    # if the file doesn't match any uploaded files then we log the path and delete the file
-                    full_path = os.path.join(dirpath, name)
-                    print (f"Cleaning up orphaned local file: {full_path}")
-                    os.remove(full_path)
+    return _delete_orphans("local", _list_local_files(), os.remove)
 
 @shared_task
-def cleanup_orpahaned_files_archived():
+def cleanup_orphaned_files_archived():
     """
     Task to make sure that we remove files from the NAS archive that no longer have an UploadedFile instance related to them for various reasons
     """
@@ -363,41 +408,29 @@ def cleanup_orpahaned_files_archived():
         private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
         transport.connect(username=NAS_USERNAME, pkey=private_key)
         sftp = paramiko.SFTPClient.from_transport(transport)
-        
-        for upload_type in UploadedFile.UploadType.TYPES:
-            for file_type in UploadedFile.FileType.TYPES:
-                for entry in sftp.listdir_attr(NAS_PATH + upload_type + "/" + file_type):
-                    mode = entry.st_mode
-                    if S_ISREG(mode):
-                        # extract slug from file and check to see whether it matches an uploaded file
-                        slug = entry.filename.split('.')[0]
-                        if UploadedFile.objects.filter(slug=slug).count() > 0:
-                            continue
-                        else:
-                            # if the file doesn't match any uploaded files then we log the path and delete the file
-                            full_path = NAS_PATH + upload_type + "/" + file_type + "/" + entry.filename
-                            print (f"Cleaning up orphaned archived file: {full_path}")
-                            sftp.remove(full_path)
+
+        result = _delete_orphans("archived", _list_archived_files(sftp), sftp.remove)
 
         # Close the SFTP connection
         sftp.close()
-        transport.close()
+        return result
 
-        return True
-                
     except Exception as e:
         # Print Helpful debug messages
         print(f"Cleaning up orphaned archived files has failed: {e}")
         print_error_info(e, transport)
         return False
-    
+    finally:
+        if transport is not None:
+            transport.close()
+
 @shared_task
 def cleanup_orphaned_files_async():
     """
     Orphan cleanup tasks combined into one method call
     """
     cleanup_orphaned_files_local.delay()
-    cleanup_orpahaned_files_archived.delay()
+    cleanup_orphaned_files_archived.delay()
     
 def test_sftp(debug=True):
     transport = None
