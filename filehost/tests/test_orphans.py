@@ -1,3 +1,5 @@
+import os
+
 from django.test import SimpleTestCase
 
 from filehost.orphans import find_orphans, refusal_reason
@@ -11,6 +13,11 @@ class OrphanLogicTests(SimpleTestCase):
             "/nas/API/TEXT/orphan01.tar.gz",
         ]
         self.assertEqual(find_orphans(candidates, {"known001"}), ["/nas/API/TEXT/orphan01.tar.gz"])
+
+    def test_find_orphans_handles_local_paths_on_this_os(self):
+        tracked = os.path.join("media", "API", "TEXT", "known001.txt")
+        orphan = os.path.join("media", "API", "TEXT", "orphan01.txt")
+        self.assertEqual(find_orphans([tracked, orphan], {"known001"}), [orphan])
 
     def test_refusal_reason(self):
         cases = (

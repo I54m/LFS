@@ -1,7 +1,7 @@
 """
 Pure decision logic for orphan cleanup: no Django, NAS or filesystem access, so it is easy to test.
 """
-import posixpath
+import os
 
 # The guard always trips when no file at all matches a known slug. Otherwise it trips when there are more than this many orphans AND they are more than this share of all files
 MAX_ORPHANS_BEFORE_RATIO_CHECK = 10
@@ -9,7 +9,7 @@ MAX_ORPHAN_RATIO = 0.10
 
 
 def slug_from_path(path: str) -> str:
-    return posixpath.basename(path).split('.')[0]
+    return os.path.basename(path).split('.')[0]
 
 
 def find_orphans(candidates, known_slugs) -> list:
