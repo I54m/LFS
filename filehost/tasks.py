@@ -52,10 +52,10 @@ def expire_files():
                     case UploadedFile.State.LOCAL:
                         try:
                             uploaded_file.set_moving()
-                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
+                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
                             # Check that the file exists/is a file if not raise FileNotFoundError
-                            if os.path.isfile(uploaded_file.file.path):
+                            if posixpath.isfile(uploaded_file.file.path):
                                 # Move the file to the nas and mark as archived
                                 sftp.put(uploaded_file.file.path, nas_file_path)
                                 uploaded_file.set_archived(years=2)
@@ -73,7 +73,7 @@ def expire_files():
                     case UploadedFile.State.ARCHIVED:
                         try:
                             # Get the file on the nas archive and delete both the file and the model
-                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
+                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
                             try:
                                 sftp.stat(nas_file_path)
@@ -81,7 +81,7 @@ def expire_files():
                             except FileNotFoundError:
                                 logger.exception("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
 
-                            if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
+                            if uploaded_file.thumbnail and posixpath.isfile(uploaded_file.thumbnail.path):
                                 uploaded_file.thumbnail.delete()
                             uploaded_file.delete()
 
@@ -115,10 +115,10 @@ def archive_files(slugs):
                 if uploaded_file.state == UploadedFile.State.LOCAL:
                         try:
                             uploaded_file.set_moving()
-                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
+                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
                             # Check that the file exists/is a file if not raise FileNotFoundError
-                            if os.path.isfile(uploaded_file.file.path):
+                            if posixpath.isfile(uploaded_file.file.path):
                                 # Move the file to the nas and mark as acrhived
                                 sftp.put(uploaded_file.file.path, nas_file_path)
                                 uploaded_file.set_archived(years=1)
@@ -157,8 +157,8 @@ def localise_files(slugs):
                     try:
                         uploaded_file.set_moving()
                         # Establish file paths
-                        archive_path = os.path.join(NAS_PATH, uploaded_file.file_path)
-                        local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+                        archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
+                        local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
                         
                         # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
                         sftp.get(archive_path, local_path)
@@ -200,8 +200,8 @@ def localise_file(slug: str):
             uploaded_file.set_moving()
             
             # Establish file paths
-            archive_path = os.path.join(NAS_PATH, uploaded_file.file_path)
-            local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+            archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
+            local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
             
             # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
             with nas_connection() as sftp:
@@ -240,7 +240,7 @@ def delete_archived_file(slug: str):
             uploaded_file.set_moving()
             
             # Establish file paths
-            archive_path = os.path.join(NAS_PATH, uploaded_file.file_path)
+            archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
             # Get the file on the nas archive and delete the file
             with nas_connection() as sftp:
@@ -374,13 +374,13 @@ def create_thumbnail(slug: str):
         uploaded_file = UploadedFile.objects.get(slug=slug)
         # Setup Thumbnail paths and get filename
         filename = os.path.basename(uploaded_file.file_path)
-        uploaded_file.thumbnail_path = os.path.join(uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL", filename)
-        absolute_thumb_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.thumbnail_path)
-        absolute_file_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+        uploaded_file.thumbnail_path = posixpath.join(uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL", filename)
+        absolute_thumb_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.thumbnail_path)
+        absolute_file_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
 
         # Check that the thumbnail path exists if not create it
-        thumbnail_dir = os.path.join(settings.MEDIA_ROOT, uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL")
-        if not os.path.exists(thumbnail_dir):
+        thumbnail_dir = posixpath.join(settings.MEDIA_ROOT, uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL")
+        if not posixpath.exists(thumbnail_dir):
             os.mkdir(thumbnail_dir)
 
         thumbnail_ext = ""
@@ -411,15 +411,14 @@ def create_thumbnail(slug: str):
                 shutil.copy2(new_thumbnail_file_path, f"{absolute_thumb_path}.jpeg")
                 absolute_thumb_path = f"{absolute_thumb_path}.jpeg"
             except Exception:
-                logger.warning("Creating thumbnail for: %s has failed!", slug, exc_info=True)
-                logger.warning("error occurred during thumbnail generation, creating basic svg thumbnail...")
+                logger.warning("Creating thumbnail for: %s has failed! Creating basic svg thumbnail...", slug, exc_info=True)
                 # An error occurred during preivew generation, we will generate a basic svg preview instead
                 svg = uploaded_file.generate_basic_svg_preview(filename)
                 # Write to an svg thumbnail file
                 thumbnail_ext = "svg"
-                with open(f"{absolute_thumb_path}.svg", 'w') as f:
-                    f.write(svg)
-                    f.close()
+                with open(f"{absolute_thumb_path}.svg", 'w') as svg_file:
+                    svg_file.write(svg)
+                    svg_file.close()
                 absolute_thumb_path = f"{absolute_thumb_path}.svg"
 
         # Mimetype is not supported by preview generator so we make a basic svg of the slug and mimetype
@@ -428,9 +427,9 @@ def create_thumbnail(slug: str):
             svg = uploaded_file.generate_basic_svg_preview(filename)
             # Write to an svg thumbnail file
             thumbnail_ext = "svg"
-            with open(f"{absolute_thumb_path}.svg", 'w') as f:
-                f.write(svg)
-                f.close()
+            with open(f"{absolute_thumb_path}.svg", 'w') as svg_file:
+                svg_file.write(svg)
+                svg_file.close()
             absolute_thumb_path = f"{absolute_thumb_path}.svg"
 
         if not (thumbnail_ext == 'svg'):
