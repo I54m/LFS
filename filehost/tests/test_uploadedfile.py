@@ -323,7 +323,7 @@ class UploadedFileTests(TestCase):
 
     def test_set_moving_state_change(self):
         """
-        Test that that state change on a file when we set_moving
+        Test that the state changes on a file when we set_moving
         """
         for key in self.uploaded_files.keys():
             uf: UploadedFile = self.uploaded_files[key]
@@ -332,6 +332,12 @@ class UploadedFileTests(TestCase):
             self.assertNotEqual(uf.state, old_state)
             uf.state = UploadedFile.State.LOCAL
             uf.save()
+
+    def test_set_moving_allows_a_persistent_archived_file(self):
+        uploaded_file = UploadedFile(state=UploadedFile.State.ARCHIVED, persistent=True)
+        with mock.patch.object(uploaded_file, "save"):
+            uploaded_file.set_moving()
+        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
 
 
 ##################################################
