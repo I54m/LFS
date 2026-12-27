@@ -4,13 +4,10 @@ from django.db import models
 from django.utils import timezone
 from django.conf import settings
 from django.contrib import admin
-from django.urls import reverse
+from django.core.exceptions import ValidationError
 from mimetypes import guess_type
 from i54m_apiuser.models import ApiUser
 import os, string, random, posixpath
-
-
-
 
 
 SLUG_LENGTH = 8
@@ -170,6 +167,12 @@ class UploadedFile(models.Model):
     def has_thumbnail_image(self):
         return self.has_thumbnail
 
+    def clean(self):
+        super().clean()
+        if self.persistent and self.state != UploadedFile.State.LOCAL:
+            raise ValidationError("Only a locally stored file can be persistent. Localise it first.")
+
+
     def set_expiration(self, days=0, weeks=0, months=0, years=0):
         if years > 0:
             days = days + (years * 364)
@@ -186,21 +189,23 @@ class UploadedFile(models.Model):
         self.save()
                  
     def set_persistent(self):
+        if self.state != UploadedFile.State.LOCAL:
+            raise ValueError("Only a locally stored file can be persistent")
         self.persistent = True
         self.save()
 
     def set_moving(self):
-        if self.persistent:
-           return ValueError("Error: trying to move a persistent file! This defeats the purpose of persistent files!")
+        # Only block moving TO the archive: a persistent archived file must still be able to come back
+        if self.persistent and self.state == UploadedFile.State.LOCAL:
+           raise ValueError("Error: trying to move a persistent file! This defeats the purpose of persistent files!")
         self.state = UploadedFile.State.MOVING
         self.save()
 
     def set_archived(self, days=0, weeks=0, months=0, years=0):
         if self.persistent:
-           return ValueError("Error: trying to archive a persistent file! This defeats the purpose of persistent files!")
+           raise ValueError("Error: trying to archive a persistent file! This defeats the purpose of persistent files!")
         self.state = UploadedFile.State.ARCHIVED
         self.set_expiration(days, weeks, months, years)
-        self.save()
 
     def can_be_managed_by(self, user: ApiUser):
         if self.uploader is None or user is None: return False
