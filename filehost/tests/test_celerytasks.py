@@ -1,4 +1,5 @@
 import os
+import posixpath
 import stat
 import shutil
 import tempfile
@@ -9,7 +10,7 @@ from django.test import TestCase, override_settings, SimpleTestCase, tag
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
-from filehost import tasks
+from filehost import nas, tasks
 from filehost.models import UploadedFile
 
 
@@ -27,19 +28,19 @@ class NasConfigTests(SimpleTestCase):
         """
         The port must be an int, paramiko.Transport((host, port)) fails with a string
         """
-        self.assertIsInstance(tasks.NAS_SFTP_PORT, int)
+        self.assertIsInstance(nas.NAS_SFTP_PORT, int)
 
     @tag("nas")
     def test_sftp_connection(self):
         """
         test that the sftp connection works as intended and is configured correctly
         """
-        self.assertTrue(tasks.test_sftp(debug=False))
+        self.assertTrue(tasks.test_sftp())
 
 class CeleryTaskBehaviourTests(TestCase):
     """
     Characterization tests for expire_files, archive_files, localise_file(s), delete_archived_file,
-    the orphan cleanups, print_error_info and test_sftp.
+    the orphan cleanups and test_sftp.
     """
 
     # ------------------------------------------------------------------------------------------------------------ #
@@ -62,28 +63,27 @@ class CeleryTaskBehaviourTests(TestCase):
         self.create_thumbnail = self._patch(mock.patch.object(tasks, "create_thumbnail"))
         self.delete_archived_file = self._patch(mock.patch.object(tasks, "delete_archived_file"))
 
-        # Fake paramiko: Transport(...) -> self.transport, SFTPClient.from_transport(...) -> self.sftp
-        self.paramiko = self._patch(mock.patch.object(tasks, "paramiko"))
+        # Fake paramiko inside nas.py: Transport(...) -> self.transport, SFTPClient.from_transport(...) -> self.sftp
+        self.paramiko = self._patch(mock.patch.object(nas, "paramiko"))
         self.transport = self.paramiko.Transport.return_value
         self.sftp = self.paramiko.SFTPClient.from_transport.return_value
+        # nas_connection() uses the client as a context manager, so entering it must give back the same mock
+        self.sftp.__enter__.return_value = self.sftp
 
         # Known NAS settings and a non-local environment (expire_files skips itself when DJANGO_ENV == "local")
-        patcher = mock.patch.multiple(
-            tasks,
+        self._patch(mock.patch.multiple(
+            nas,
             NAS_HOST="nas.test",
             NAS_SFTP_PORT=22,
             NAS_USERNAME="tester",
-            NAS_PATH=NAS_TEST_PATH,
             PRIVATE_KEY_PATH="/fake/key",
+        ))
+        self._patch(mock.patch.multiple(
+            tasks,
+            NAS_PATH=NAS_TEST_PATH,
             DJANGO_ENV="production",
             ORPHAN_CLEANUP_DRY_RUN=False,
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-        # Silence (and capture) the prints/tracebacks from tasks.py. Remove these two lines to see them.
-        self.tasks_print = self._patch(mock.patch.object(tasks, "print", create=True))
-        self._patch(mock.patch.object(tasks, "traceback"))
+        ))
 
     def _patch(self, patcher):
         mocked = patcher.start()
@@ -97,9 +97,6 @@ class CeleryTaskBehaviourTests(TestCase):
             handle.write(b"x")
         old = timezone.now().timestamp() - tasks.ORPHAN_MIN_AGE_SECONDS - 60
         os.utime(path, (old, old))
-
-    def printed(self):
-        return [c.args[0] for c in self.tasks_print.call_args_list if c.args]
 
     def make_file(self, state=UploadedFile.State.LOCAL, expired=False, persistent=False,
                   upload_type=UploadedFile.UploadType.API, name="test.txt", content=b"hello"):
@@ -121,7 +118,7 @@ class CeleryTaskBehaviourTests(TestCase):
         return uploaded_file
 
     def nas_path(self, uploaded_file):
-        return os.path.join(tasks.NAS_PATH, uploaded_file.file_path)
+        return posixpath.join(tasks.NAS_PATH, uploaded_file.file_path)
 
     def local_path(self, uploaded_file):
         return os.path.join(self.media_root, uploaded_file.file_path)
@@ -145,38 +142,25 @@ class CeleryTaskBehaviourTests(TestCase):
         return _put
 
     # ------------------------------------------------------------------------------------------------------------ #
-    #                                          print_error_info / test_sftp                                        #
+    #                                                  test_sftp                                                   #
     # ------------------------------------------------------------------------------------------------------------ #
 
-    def test_print_error_info_handles_missing_transport(self):
-        tasks.print_error_info(ValueError("boom"), None)
-        self.assertIn("transport: None", self.printed())
-
-    def test_print_error_info_reports_transport_state(self):
-        tasks.print_error_info(ValueError("boom"), self.transport)
-        printed = self.printed()
-        self.assertTrue(any(line.startswith("transport.is_alive:") for line in printed))
-        self.assertTrue(any(line.startswith("transport.is_authenticated:") for line in printed))
-
     def test_sftp_helper_succeeds_and_closes_connection(self):
-        self.assertTrue(tasks.test_sftp(debug=False))
+        self.assertTrue(tasks.test_sftp())
         self.paramiko.Transport.assert_called_once_with(("nas.test", 22))
         self.sftp.listdir.assert_called_once()
-        self.sftp.close.assert_called_once()
+        self.sftp.__exit__.assert_called_once()
         self.transport.close.assert_called_once()
 
-    def test_sftp_helper_returns_false_when_transport_cannot_be_created(self):
+    def test_sftp_helper_logs_and_returns_false_when_transport_cannot_be_created(self):
         self.paramiko.Transport.side_effect = OSError("no route to host")
-        self.assertFalse(tasks.test_sftp(debug=False))
-        self.assertIn("transport: None", self.printed())
+        with self.assertLogs("filehost.tasks", level="ERROR"):
+            self.assertFalse(tasks.test_sftp())
 
-    def test_connection_is_not_closed_when_connect_fails(self):
-        """
-        KNOWN BUG (leak): tasks only close the transport on the happy path, so a failed connect leaves it open
-        """
+    def test_connection_is_closed_when_connect_fails(self):
         self.transport.connect.side_effect = Exception("auth failed")
-        self.assertFalse(tasks.test_sftp(debug=False))
-        self.transport.close.assert_not_called()
+        self.assertFalse(tasks.test_sftp())
+        self.transport.close.assert_called_once()
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                 expire_files                                                 #
@@ -419,11 +403,21 @@ class CeleryTaskBehaviourTests(TestCase):
 
         self.assertTrue(tasks.localise_files([archived.slug, local.slug]))
 
+        self.paramiko.Transport.assert_called_once()
         self.sftp.get.assert_called_once()
         archived.refresh_from_db()
         local.refresh_from_db()
         self.assertEqual(archived.state, UploadedFile.State.LOCAL)
         self.assertEqual(local.state, UploadedFile.State.LOCAL)
+
+    def test_localise_files_leaves_files_untouched_when_nas_is_unreachable(self):
+        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
+        self.paramiko.Transport.side_effect = OSError("no route to host")
+
+        self.assertFalse(tasks.localise_files([uploaded_file.slug]))
+
+        uploaded_file.refresh_from_db()
+        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
 
     def test_localise_files_keeps_going_after_one_file_fails_and_leaves_it_moving(self):
         """
