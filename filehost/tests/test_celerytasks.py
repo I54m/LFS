@@ -356,10 +356,10 @@ class CeleryTaskBehaviourTests(TestCase):
         # set_expiration(months=6) -> 180 days
         self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=180))
 
-    def test_localise_file_refuses_local_file(self):
+    def test_localise_file_gracefully_allows_local_file(self):
         uploaded_file = self.make_file()
 
-        self.assertFalse(tasks.localise_file(uploaded_file.slug))
+        self.assertTrue(tasks.localise_file(uploaded_file.slug))
 
         self.sftp.get.assert_not_called()
         uploaded_file.refresh_from_db()
