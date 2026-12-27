@@ -156,8 +156,8 @@ def archive_files(slugs):
             uploaded_file = UploadedFile.objects.get(slug=slug)
 
             if uploaded_file.state == UploadedFile.State.LOCAL:
-                    uploaded_file.set_moving()
                     try:
+                        uploaded_file.set_moving()
                         nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
 
                         # Check that the file exists/is a file if not raise FileNotFoundError
