@@ -79,7 +79,7 @@ def expire_files():
                                 sftp.stat(nas_file_path)
                                 sftp.remove(nas_file_path)
                             except FileNotFoundError:
-                                logger.exception("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
+                                logger.warning("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
 
                             if uploaded_file.thumbnail and posixpath.isfile(uploaded_file.thumbnail.path):
                                 uploaded_file.thumbnail.delete()
