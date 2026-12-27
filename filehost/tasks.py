@@ -55,7 +55,7 @@ def expire_files():
                             nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
                             # Check that the file exists/is a file if not raise FileNotFoundError
-                            if posixpath.isfile(uploaded_file.file.path):
+                            if os.path.isfile(uploaded_file.file.path):
                                 # Move the file to the nas and mark as archived
                                 sftp.put(uploaded_file.file.path, nas_file_path)
                                 uploaded_file.set_archived(years=2)
@@ -81,7 +81,7 @@ def expire_files():
                             except FileNotFoundError:
                                 logger.warning("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
 
-                            if uploaded_file.thumbnail and posixpath.isfile(uploaded_file.thumbnail.path):
+                            if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
                                 uploaded_file.thumbnail.delete()
                             uploaded_file.delete()
 
@@ -118,7 +118,7 @@ def archive_files(slugs):
                             nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
                             # Check that the file exists/is a file if not raise FileNotFoundError
-                            if posixpath.isfile(uploaded_file.file.path):
+                            if os.path.isfile(uploaded_file.file.path):
                                 # Move the file to the nas and mark as acrhived
                                 sftp.put(uploaded_file.file.path, nas_file_path)
                                 uploaded_file.set_archived(years=1)
@@ -158,7 +158,7 @@ def localise_files(slugs):
                         uploaded_file.set_moving()
                         # Establish file paths
                         archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-                        local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+                        local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
                         
                         # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
                         sftp.get(archive_path, local_path)
@@ -202,7 +202,7 @@ def localise_file(slug: str):
                 
                 # Establish file paths
                 archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-                local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+                local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
                 
                 # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
                 sftp.get(archive_path, local_path)
@@ -375,12 +375,12 @@ def create_thumbnail(slug: str):
         # Setup Thumbnail paths and get filename
         filename = os.path.basename(uploaded_file.file_path)
         uploaded_file.thumbnail_path = posixpath.join(uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL", filename)
-        absolute_thumb_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.thumbnail_path)
-        absolute_file_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+        absolute_thumb_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.thumbnail_path)
+        absolute_file_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
 
         # Check that the thumbnail path exists if not create it
-        thumbnail_dir = posixpath.join(settings.MEDIA_ROOT, uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL")
-        if not posixpath.exists(thumbnail_dir):
+        thumbnail_dir = os.path.join(settings.MEDIA_ROOT, uploaded_file.upload_type, uploaded_file.file_type, "THUMBNAIL")
+        if not os.path.exists(thumbnail_dir):
             os.mkdir(thumbnail_dir)
 
         thumbnail_ext = ""
