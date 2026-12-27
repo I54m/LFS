@@ -192,35 +192,34 @@ def localise_file(slug: str):
     Task to dearchive a file and move it from the NAS Archive to local storage
     """
     try:
-        #UploadedFile to retrive from the nas archive
-        uploaded_file = UploadedFile.objects.get(slug=slug)
+        with nas_connection() as sftp:
+            #UploadedFile to retrive from the nas archive
+            uploaded_file = UploadedFile.objects.get(slug=slug)
 
-        # Check the file is actually Archived and not already being moved
-        if uploaded_file.state == UploadedFile.State.ARCHIVED:
-            uploaded_file.set_moving()
-            
-            # Establish file paths
-            archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-            local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
-            
-            # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
-            with nas_connection() as sftp:
+            # Check the file is actually Archived and not already being moved
+            if uploaded_file.state == UploadedFile.State.ARCHIVED:
+                uploaded_file.set_moving()
+                
+                # Establish file paths
+                archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
+                local_path = posixpath.join(settings.MEDIA_ROOT, uploaded_file.file_path)
+                
+                # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
                 sftp.get(archive_path, local_path)
-            uploaded_file.file.name = uploaded_file.file_path
-            uploaded_file.state = UploadedFile.State.LOCAL
-            uploaded_file.set_expiration(months=6)
-            uploaded_file.save()
+                uploaded_file.file.name = uploaded_file.file_path
+                uploaded_file.state = UploadedFile.State.LOCAL
+                uploaded_file.set_expiration(months=6)
+                uploaded_file.save()
 
-            # Remove the file from the nas once we have got it on the local system and set all the required variables
-            with nas_connection() as sftp:
+                # Remove the file from the nas once we have got it on the local system and set all the required variables
                 sftp.remove(archive_path)
 
-            logger.info("Localised file: %s", slug)
+                logger.info("Localised file: %s", slug)
 
-            return True
+                return True
 
-        elif uploaded_file.state == UploadedFile.State.LOCAL:
-            raise TypeError(f"Could not de-archive file: {uploaded_file}, as it is already set to local and is not archived!")
+            elif uploaded_file.state == UploadedFile.State.LOCAL:
+                raise TypeError(f"Could not de-archive file: {uploaded_file}, as it is already set to local and is not archived!")
         
     except Exception:
         logger.exception("Dearchiving file: %s has failed!", slug)
