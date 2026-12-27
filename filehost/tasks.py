@@ -133,7 +133,7 @@ def archive_files(slugs):
                             continue
 
         if exception_counter >= 1:
-            raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
+            raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving files, Please review logs for more info")
 
         return True
     except Exception:
