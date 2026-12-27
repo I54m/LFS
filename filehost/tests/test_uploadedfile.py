@@ -2,7 +2,7 @@ import os
 import shutil
 from unittest import mock, skipUnless
 from PIL import Image
-from django.test import TestCase, override_settings
+from django.test import TestCase, override_settings, tag
 from django.core.files import File
 from django.conf import settings
 from django.utils import timezone
@@ -152,7 +152,7 @@ class UploadedFileTests(TestCase):
 #           test filetype uploads                #
 ##################################################
 
-
+    @tag("mimetype")
     def test_unknown_filetype_upload(self):
         """
         test that when the file type is unknown it defaults to the 'File' file type and is uploaded to the correct directory
@@ -162,7 +162,8 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.file_type, UploadedFile.FileType.FILE) # ensure default file type has been selected
             self.assertEqual(uf.mime_type, "application/octet-stream") # ensure default mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/FILE/{uf.slug}.54m") # ensure file path is as expected
-    
+
+    @tag("mimetype")
     def test_font_filetype_upload(self):
         """
         test that when the file type is a font it defaults to the 'FONT' file type and is uploaded to the correct directory
@@ -173,6 +174,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "font/otf") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/FONT/{uf.slug}.otf") # ensure file path is as expected
 
+    @tag("mimetype")
     def test_model_filetype_upload(self):
         """
         test that when the file type is a model it defaults to the 'MODEL' file type and is uploaded to the correct directory
@@ -183,6 +185,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "model/obj") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/MODEL/{uf.slug}.obj") # ensure file path is as expected    
 
+    @tag("mimetype")
     def test_audio_filetype_upload(self):
         """
         test that when the file type is audio it defaults to the 'AUDIO' file type and is uploaded to the correct directory
@@ -193,6 +196,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "audio/mpeg") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/AUDIO/{uf.slug}.mp3") # ensure file path is as expected
 
+    @tag("mimetype")
     def test_video_filetype_upload(self):
         """
         test that when the file type is video it defaults to the 'VIDEO' file type and is uploaded to the correct directory
@@ -203,6 +207,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "video/mp4") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/VIDEO/{uf.slug}.mp4") # ensure file path is as expected
 
+    @tag("mimetype")
     def test_image_filetype_upload(self):
         """
         test that when the file type is image it defaults to the 'IMAGE' file type and is uploaded to the correct directory
@@ -213,6 +218,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "image/png") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/IMAGE/{uf.slug}.png") # ensure file path is as expected
 
+    @tag("mimetype")
     def test_zip_filetype_upload(self):
         """
         test that when the file type is image it defaults to the 'IMAGE' file type and is uploaded to the correct directory
@@ -222,7 +228,8 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.file_type, UploadedFile.FileType.APPLICATION) # ensure correct file type has been selected
             self.assertEqual(uf.mime_type, "application/zip") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/APPLICATION/{uf.slug}.zip") # ensure file path is as expected
-            
+
+    @tag("mimetype")
     def test_text_filetype_upload(self):
         """
         test that when the file type is text it defaults to the 'TEXT' file type and is uploaded to the correct directory
@@ -233,6 +240,7 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.mime_type, "text/plain") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/TEXT/{uf.slug}.txt") # ensure file path is as expected
     
+    @tag("mimetype")
     def test_application_filetype_upload(self):
         """
         test that when the file type is an application it defaults to the 'APPLICATION' file type and is uploaded to the correct directory
@@ -394,6 +402,7 @@ class UploadedFileTests(TestCase):
 #               test thumbnail                   #
 ##################################################
 
+    @tag("mimetype")
     def test_unknown_filetype_thumbnail(self):
         """
         test that when the file type is unknown it still generates a thumbnail as expected
@@ -404,7 +413,8 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.thumbnail_path, f"{type}/FILE/THUMBNAIL/{uf.slug}.54m.svg") # ensure thumbnail file path is as expected
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
-    
+
+    @tag("mimetype")    
     def test_font_filetype_thumbnail(self):
         """
         test that when the file type is a font it still generates a thumbnail as expected
@@ -416,6 +426,7 @@ class UploadedFileTests(TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
+    @tag("mimetype")
     def test_model_filetype_thumbnail(self):
         """
         test that when the file type is a model it still generates a thumbnail as expected
@@ -427,6 +438,7 @@ class UploadedFileTests(TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists 
 
+    @tag("mimetype")
     def test_audio_filetype_thumbnail(self):
         """
         test that when the file type is audio it still generates a thumbnail as expected
@@ -438,6 +450,7 @@ class UploadedFileTests(TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
+    @tag("mimetype")
     def test_video_filetype_thumbnail(self):
         """
         test that when the file type is video it still generates a thumbnail as expected
@@ -449,6 +462,7 @@ class UploadedFileTests(TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
+    @tag("mimetype")
     def test_image_filetype_thumbnail(self):
         """
         test that when the file type is image it still generates a thumbnail as expected
@@ -462,6 +476,7 @@ class UploadedFileTests(TestCase):
 
     HAS_MIMETYPE_TOOL = shutil.which("mimetype") is not None  # needs `import shutil`
 
+    @tag("mimetype")
     @skipUnless(HAS_MIMETYPE_TOOL, "zip previews need the `mimetype` command")
     def test_zip_filetype_thumbnail(self):
         """
@@ -473,7 +488,8 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.thumbnail_path, f"{type}/APPLICATION/THUMBNAIL/{uf.slug}.zip.jpeg") # ensure thumbnail file path is as expected
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
-            
+
+    @tag("mimetype")
     def test_text_filetype_thumbnail(self):
         """
         test that when the file type is text it still generates a thumbnail as expected
@@ -484,7 +500,8 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.thumbnail_path, f"{type}/TEXT/THUMBNAIL/{uf.slug}.txt.jpeg") # ensure thumbnail file path is as expected
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
-    
+
+    @tag("mimetype")
     def test_application_filetype_thumbnail(self):
         """
         test that when the file type is an application it still generates a thumbnail as expected
