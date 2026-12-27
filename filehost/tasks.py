@@ -1,25 +1,21 @@
 from celery import shared_task
-import paramiko, os, traceback, shutil, logging, posixpath, time
+import os, shutil, logging, posixpath, time, environ
 from filehost.models import UploadedFile
 from filehost.orphans import find_orphans, refusal_reason
+from filehost.nas import nas_connection, NAS_PATH
 from django.utils import timezone
 from django.conf import settings
 from stat import S_ISREG
 from LFS.settings import env_file as ENV_FILE
 from LFS.settings import DJANGO_ENV
 from PIL import Image
-import environ
 from pathlib import Path
-
-cache_dir = Path(settings.BASE_DIR) / "cache" / "preview"
 
 logger = logging.getLogger(__name__)
 
-# Local files newer than this are never treated as orphans
-ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
-
 # Global Preview Manager Variable
 manager = None
+cache_dir = Path(settings.BASE_DIR) / "cache" / "preview"
 
 # Initialize environment variables
 env = environ.Env(DEBUG=(bool, False))
@@ -27,165 +23,121 @@ env = environ.Env(DEBUG=(bool, False))
 # Load environment variables
 environ.Env.read_env(ENV_FILE)
 
-# NAS connection details
-NAS_HOST = env('NAS_HOST')
-NAS_SFTP_PORT = env.int('NAS_SFTP_PORT')
-NAS_USERNAME = env('NAS_USERNAME')
-NAS_PATH = env('NAS_PATH')
-PRIVATE_KEY_PATH = env('NAS_PRIVATE_KEY_PATH')
+# Local files newer than this are never treated as orphans
+ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
 # Orphan cleanup only logs what it would delete unless this is explicitly set to False
 ORPHAN_CLEANUP_DRY_RUN = env.bool('ORPHAN_CLEANUP_DRY_RUN', default=True)
-
-
-def print_error_info(e: Exception, transport: paramiko.Transport):
-    print(f"The following credentials were used:")
-    print(f"NAS_HOST: {NAS_HOST}")
-    print(f"NAS_SFTP_PORT: {NAS_SFTP_PORT}")
-    print(f"NAS_USERNAME: {NAS_USERNAME}")
-    print(f"NAS_PATH: {NAS_PATH}")
-    print(f"PRIVATE_KEY_PATH: {PRIVATE_KEY_PATH}")
-    if (transport is None):
-        print("transport: None")
-    else:
-        print(f"transport connection info:")
-        print(f"transport.is_alive: {transport.is_alive()}")
-        print(f"transport.is_active: {transport.is_active()}")
-        print(f"transport.is_authenticated: {transport.is_authenticated()}")
-    traceback.print_exception(e, limit=5)
-
 
 @shared_task
 def expire_files():
     """
     Task to periodically expire files and move them to the NAS archive if they have reached their expiration_date
-    """
-    transport = None
-    
+    """    
     if (DJANGO_ENV == "local"):
-        print(f"Skipping Expiring files in dev environment!")
+        logger.info("Skipping Expiring files in dev environment!")
         return True
 
     try:
         # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
         exception_counter = 0
 
-        # Connect to NAS via SFTP
-        transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-        private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-        transport.connect(username=NAS_USERNAME, pkey=private_key)
-        sftp = paramiko.SFTPClient.from_transport(transport)
-
         # Fetch list of expired files that are not persistent
         expired_files = UploadedFile.objects.filter(persistent=False).filter(expiration_date__lte=timezone.now())
+        
+        with nas_connection() as sftp:
+            for uploaded_file in expired_files:
+                match uploaded_file.state:
 
-        for uploaded_file in expired_files:
-            match uploaded_file.state:
-
-                # file is stored locally and has expired and will now be archived
-                case UploadedFile.State.LOCAL:
-                    try:
-                        uploaded_file.set_moving()
-                        nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
-
-                        # Check that the file exists/is a file if not raise FileNotFoundError
-                        if os.path.isfile(uploaded_file.file.path):
-                            # Move the file to the nas and mark as acrhived
-                            sftp.put(uploaded_file.file.path, nas_file_path)
-                            uploaded_file.set_archived(years=2)
-                            uploaded_file.file.delete()
-                        else:
-                            raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
-                    except Exception as local_e:
-                        exception_counter+=1
-                        print(f"Failed to archive local expired file: {uploaded_file} with local path: {uploaded_file.file.path}. Error: {local_e}")
-                        traceback.print_exception(local_e, limit=3)
-                        continue
-
-                # file is stored on the nas archive and has expired, delete the file then delete the model
-                case UploadedFile.State.ARCHIVED:
-                    try:
-                        # Get the file on the nas archive and delete both the file and the model
-                        nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
-
+                    # file is stored locally and has expired and will now be archived
+                    case UploadedFile.State.LOCAL:
                         try:
-                            sftp.stat(nas_file_path)
-                            sftp.remove(nas_file_path)
-                        except FileNotFoundError:
-                            print(f"NAS file missing for {uploaded_file}. Removing database record anyway.")
+                            uploaded_file.set_moving()
+                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
 
-                        if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
-                            uploaded_file.thumbnail.delete()
-                        uploaded_file.delete()
-                    except Exception as archived_e:
-                        exception_counter+=1
-                        print(f"Failed to delete archived expired file: {uploaded_file} with remote path: {nas_file_path}. Error: {archived_e}")
-                        traceback.print_exception(archived_e, limit=3)
-                        continue
+                            # Check that the file exists/is a file if not raise FileNotFoundError
+                            if os.path.isfile(uploaded_file.file.path):
+                                # Move the file to the nas and mark as archived
+                                sftp.put(uploaded_file.file.path, nas_file_path)
+                                uploaded_file.set_archived(years=2)
+                                uploaded_file.file.delete()
 
-        # Close the SFTP connection to the NAS
-        sftp.close()
-        transport.close()
+                                logger.info("Archived file: %s", uploaded_file.slug)
+                            else:
+                                raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
+                        except Exception:
+                            exception_counter+=1
+                            logger.exception("Failed to archive local expired file: %s with local path: %s.", uploaded_file.slug, uploaded_file.file.path)
+                            continue
+
+                    # file is stored on the nas archive and has expired, delete the file then delete the model
+                    case UploadedFile.State.ARCHIVED:
+                        try:
+                            # Get the file on the nas archive and delete both the file and the model
+                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
+
+                            try:
+                                sftp.stat(nas_file_path)
+                                sftp.remove(nas_file_path)
+                            except FileNotFoundError:
+                                logger.exception(f"NAS file missing for {uploaded_file}. Removing database record anyway.")
+
+                            if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
+                                uploaded_file.thumbnail.delete()
+                            uploaded_file.delete()
+
+                            logger.info("Deleted file: %s", uploaded_file.slug)
+                        except Exception:
+                            exception_counter+=1
+                            logger.exception("Failed to delete archived expired file: %s with remote path: %s.", uploaded_file.slug, nas_file_path)
+                            continue
 
         if exception_counter >= 1:
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
 
         return True
     except Exception as e:
-        # Print Helpful debug messages
-        print(f"Expiring files has failed: {e}")
-        print_error_info(e, transport)
+        logger.exception(f"Expiring files has failed: {e}")
         return False
     
 @shared_task
 def archive_files(slugs):
     """
-    Task to forcfully archive files and move them to the NAS archive
+    Task to forcefully archive files and move them to the NAS archive
     """
-    transport = None
     try:
         # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
         exception_counter = 0
+        
+        with nas_connection() as sftp:
+            for slug in slugs:
+                uploaded_file = UploadedFile.objects.get(slug=slug)
 
-        # Connect to NAS via SFTP
-        transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-        private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-        transport.connect(username=NAS_USERNAME, pkey=private_key)
-        sftp = paramiko.SFTPClient.from_transport(transport)
+                if uploaded_file.state == UploadedFile.State.LOCAL:
+                        try:
+                            uploaded_file.set_moving()
+                            nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
 
-        for slug in slugs:
-            uploaded_file = UploadedFile.objects.get(slug=slug)
+                            # Check that the file exists/is a file if not raise FileNotFoundError
+                            if os.path.isfile(uploaded_file.file.path):
+                                # Move the file to the nas and mark as acrhived
+                                sftp.put(uploaded_file.file.path, nas_file_path)
+                                uploaded_file.set_archived(years=1)
+                                uploaded_file.file.delete()
 
-            if uploaded_file.state == UploadedFile.State.LOCAL:
-                    try:
-                        uploaded_file.set_moving()
-                        nas_file_path = os.path.join(NAS_PATH, uploaded_file.file_path)
-
-                        # Check that the file exists/is a file if not raise FileNotFoundError
-                        if os.path.isfile(uploaded_file.file.path):
-                            # Move the file to the nas and mark as acrhived
-                            sftp.put(uploaded_file.file.path, nas_file_path)
-                            uploaded_file.set_archived(years=1)
-                            uploaded_file.file.delete()
-                        else:
-                            raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
-                    except Exception as local_e:
-                        exception_counter+=1
-                        print(f"Failed to archive local file: {uploaded_file} with local path: {uploaded_file.file.path}. Error: {local_e}")
-                        traceback.print_exception(local_e, limit=3)
-                        continue
-
-        # Close the SFTP connection to the NAS
-        sftp.close()
-        transport.close()
+                                logger.info("Archived file: %s", slug)
+                            else:
+                                raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
+                        except Exception:
+                            exception_counter+=1
+                            logger.exception("Failed to archive local file: %s with local path: %s.", slug, uploaded_file.file.path)
+                            continue
 
         if exception_counter >= 1:
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
 
         return True
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Forcefully Archiving files has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Forcefully Archiving files has failed!")
         return False
 
 @shared_task
@@ -193,21 +145,15 @@ def localise_files(slugs):
     """
     Task to forcfully dearchive files and move them to local storage
     """
-    transport = None
     try:
         # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
         exception_counter = 0
 
-        # Connect to NAS via SFTP
-        transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-        private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-        transport.connect(username=NAS_USERNAME, pkey=private_key)
-        sftp = paramiko.SFTPClient.from_transport(transport)
+        with nas_connection() as sftp:
+            for slug in slugs:
+                uploaded_file = UploadedFile.objects.get(slug=slug)
 
-        for slug in slugs:
-            uploaded_file = UploadedFile.objects.get(slug=slug)
-
-            if uploaded_file.state == UploadedFile.State.ARCHIVED:
+                if uploaded_file.state == UploadedFile.State.ARCHIVED:
                     try:
                         uploaded_file.set_moving()
                         # Establish file paths
@@ -223,24 +169,21 @@ def localise_files(slugs):
 
                         # Remove the file from the nas once we have got it on the local system and set all the required variables
                         sftp.remove(archive_path)
-                    except Exception as local_e:
+
+                        
+                        logger.info("Localised file: %s", slug)
+                    except Exception:
                         exception_counter+=1
-                        print(f"Failed to localise archived file: {uploaded_file}. Error: {local_e}")
-                        traceback.print_exception(local_e, limit=3)
+                        logger.exception("Failed to localise archived file: %s", slug)
                         continue
 
-        # Close the SFTP connection to the NAS
-        sftp.close()
-        transport.close()
 
         if exception_counter >= 1:
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
 
         return True
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Forcefully Localising files has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Forcefully Localising files has failed!")
         return False
 
 @shared_task
@@ -248,7 +191,6 @@ def localise_file(slug: str):
     """
     Task to dearchive a file and move it from the NAS Archive to local storage
     """
-    transport = None
     try:
         #UploadedFile to retrive from the nas archive
         uploaded_file = UploadedFile.objects.get(slug=slug)
@@ -256,40 +198,32 @@ def localise_file(slug: str):
         # Check the file is actually Archived and not already being moved
         if uploaded_file.state == UploadedFile.State.ARCHIVED:
             uploaded_file.set_moving()
-            # Connect to NAS via SFTP
-            transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-            private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-            transport.connect(username=NAS_USERNAME, pkey=private_key)
-            sftp = paramiko.SFTPClient.from_transport(transport)
             
             # Establish file paths
             archive_path = os.path.join(NAS_PATH, uploaded_file.file_path)
             local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
             
             # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
-            sftp.get(archive_path, local_path)
+            with nas_connection() as sftp:
+                sftp.get(archive_path, local_path)
             uploaded_file.file.name = uploaded_file.file_path
             uploaded_file.state = UploadedFile.State.LOCAL
             uploaded_file.set_expiration(months=6)
             uploaded_file.save()
 
             # Remove the file from the nas once we have got it on the local system and set all the required variables
-            sftp.remove(archive_path)
+            with nas_connection() as sftp:
+                sftp.remove(archive_path)
 
-
-            # Close the SFTP connection
-            sftp.close()
-            transport.close()
+            logger.info("Localised file: %s", slug)
 
             return True
 
         elif uploaded_file.state == UploadedFile.State.LOCAL:
             raise TypeError(f"Could not de-archive file: {uploaded_file}, as it is already set to local and is not archived!")
         
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Dearchiving file: {slug} has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Dearchiving file: %s has failed!", slug)
         return False
 
 @shared_task
@@ -297,7 +231,6 @@ def delete_archived_file(slug: str):
     """
     Task to delete an archived file
     """
-    transport = None
     try:
         #UploadedFile to retrive from the nas archive
         uploaded_file = UploadedFile.objects.get(slug=slug)
@@ -305,35 +238,27 @@ def delete_archived_file(slug: str):
         # Check the file is actually Archived
         if uploaded_file.state == UploadedFile.State.ARCHIVED:
             uploaded_file.set_moving()
-            # Connect to NAS via SFTP
-            transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-            private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-            transport.connect(username=NAS_USERNAME, pkey=private_key)
-            sftp = paramiko.SFTPClient.from_transport(transport)
             
             # Establish file paths
             archive_path = os.path.join(NAS_PATH, uploaded_file.file_path)
 
             # Get the file on the nas archive and delete the file
-            sftp.remove(archive_path)
+            with nas_connection() as sftp:
+                sftp.remove(archive_path)
 
-            # Close the SFTP connection
-            sftp.close()
-            transport.close()
-
-            # Make sure that the instance itself ahs actually been deleted
+            # Make sure that the instance itself has actually been deleted
             if UploadedFile.objects.filter(slug=uploaded_file.slug).count() > 0:
                 uploaded_file.delete()
+
+            logger.info("Deleted archived file: %s", slug)
 
             return True
 
         elif uploaded_file.state == UploadedFile.State.LOCAL:
             raise TypeError(f"Could not delete local file: {uploaded_file}, as it is not archived!")
         
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Deleting archived file: {slug} has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Deleting archived file: %s has failed!", slug)
         return False
     
     
@@ -401,28 +326,15 @@ def cleanup_orphaned_files_archived():
     """
     Task to make sure that we remove files from the NAS archive that no longer have an UploadedFile instance related to them for various reasons
     """
-    transport = None
     try:
-        # Connect to NAS via SFTP
-        transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-        private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-        transport.connect(username=NAS_USERNAME, pkey=private_key)
-        sftp = paramiko.SFTPClient.from_transport(transport)
+        with nas_connection() as sftp:
+            result = _delete_orphans("archived", _list_archived_files(sftp), sftp.remove)
 
-        result = _delete_orphans("archived", _list_archived_files(sftp), sftp.remove)
-
-        # Close the SFTP connection
-        sftp.close()
         return result
 
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Cleaning up orphaned archived files has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Cleaning up orphaned archived files has failed!")
         return False
-    finally:
-        if transport is not None:
-            transport.close()
 
 @shared_task
 def cleanup_orphaned_files_async():
@@ -432,35 +344,20 @@ def cleanup_orphaned_files_async():
     cleanup_orphaned_files_local.delay()
     cleanup_orphaned_files_archived.delay()
     
-def test_sftp(debug=True):
-    transport = None
+def test_sftp():
     try:
-        if debug:
-            print("Attempting sftp connection to NAS...")
-        # Connect to NAS via SFTP
-        transport = paramiko.Transport((NAS_HOST, NAS_SFTP_PORT))
-        private_key = paramiko.RSAKey(filename=PRIVATE_KEY_PATH)
-        transport.connect(username=NAS_USERNAME, pkey=private_key)
-        sftp = paramiko.SFTPClient.from_transport(transport)
+        logger.debug("Attempting sftp connection to NAS...")
 
-        if debug:
-            print("Connected, listing directories...")
-        sftp.listdir()
-        if debug:
-            print("Success! Closing connection...")
+        logger.debug("Connected, listing directories...")
+        with nas_connection() as sftp:            
+            sftp.listdir()
         
-        # Close the SFTP connection
-        sftp.close()
-        transport.close()
-        if debug:
-            print("Connection closed, everything seems to work!")
+        logger.debug("Connection closed, everything seems to work!")
 
         return True
                 
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Testing sftp connection has failed: {e}")
-        print_error_info(e, transport)
+    except Exception:
+        logger.exception("Testing sftp connection has failed!")
         return False
 
 
@@ -490,33 +387,32 @@ def create_thumbnail(slug: str):
 
         # If mime type is supported by the preview builder then we build a thumbnail preview of the file
         if uploaded_file.mime_type in manager.get_supported_mimetypes():
-            print("mimetype is supported by preview builder!")
+            logger.debug("mimetype is supported by preview builder!")
             try:
                 new_thumbnail_file_path = ""
                 
                 if uploaded_file.mime_type in UploadedFile.FileType.SUPPORTED_ARCHIVE_MIMETYPES:
-                    print("creating zip file preview...")
+                    logger.debug("creating zip file preview...")
                     # Create the archive text preview using preview generator
                     archive_text_preview = manager.get_text_preview(file_path=absolute_file_path)
-                    print("created zip file text preview!")
+                    logger.debug("created zip file text preview!")
                     # Create a Jpeg of the text preview of the file
                     new_thumbnail_file_path = manager.get_jpeg_preview(file_path=archive_text_preview, height=512, width=512)
-                    print("created zip file JPEG preview!")
+                    logger.debug("created zip file JPEG preview!")
                 else:
-                    print("creating standard JPEG preview...")      
+                    logger.debug("creating standard JPEG preview...")      
                     # Create the thumbnail using preview generator
                     new_thumbnail_file_path = manager.get_jpeg_preview(file_path=absolute_file_path, height=512, width=512)
-                    print("created standard JPEG preview!")
+                    logger.debug("created standard JPEG preview!")
 
-                print("Copying preview to new location...")
+                logger.debug("Copying preview to new location...")
                 # Copy the new thumbnail to it's permanent location
                 thumbnail_ext = "jpeg"
                 shutil.copy2(new_thumbnail_file_path, f"{absolute_thumb_path}.jpeg")
                 absolute_thumb_path = f"{absolute_thumb_path}.jpeg"
-            except Exception as e:
-                print(f"Creating thumbnail for: {slug} has failed: {e}")
-                traceback.print_exception(e, limit=5)
-                print("error occurred during thumbnail generation, creating basic svg thumbnail...")
+            except Exception:
+                logger.warning("Creating thumbnail for: %s has failed!", slug, exc_info=True)
+                logger.warning("error occurred during thumbnail generation, creating basic svg thumbnail...")
                 # An error occurred during preivew generation, we will generate a basic svg preview instead
                 svg = uploaded_file.generate_basic_svg_preview(filename)
                 # Write to an svg thumbnail file
@@ -528,7 +424,7 @@ def create_thumbnail(slug: str):
 
         # Mimetype is not supported by preview generator so we make a basic svg of the slug and mimetype
         else:
-            print("mimetype is not supported by preview generator, creating basic svg...")
+            logger.info("Mimetype: %s is not supported by preview generator, creating basic svg...", uploaded_file.mime_type)
             svg = uploaded_file.generate_basic_svg_preview(filename)
             # Write to an svg thumbnail file
             thumbnail_ext = "svg"
@@ -538,7 +434,7 @@ def create_thumbnail(slug: str):
             absolute_thumb_path = f"{absolute_thumb_path}.svg"
 
         if not (thumbnail_ext == 'svg'):
-            print("thumbnail is not an svg, attempting to resize...")
+            logger.debug("thumbnail is not an svg, attempting to resize...")
             # Resize the image to make sure that it is going to be 512x512
             img = Image.open(absolute_thumb_path)
             if img.width > 512 or img.height > 512:
@@ -551,23 +447,21 @@ def create_thumbnail(slug: str):
 
             img.close()
 
-            print("thumbnail resized!")
+            logger.debug("thumbnail resized!")
 
         if (uploaded_file.file_type == UploadedFile.FileType.IMAGE):
-            print("Uploaded file is an image, capturing width and height properties...")
+            logger.debug("Uploaded file is an image, capturing width and height properties...")
             img = Image.open(absolute_file_path)
             uploaded_file.image_width = img.width
             uploaded_file.image_height = img.height
             img.close()
-            print("Captured width and height properties!")
+            logger.debug("Captured width and height properties!")
 
-        print("Adjusting uploaded file thumbnail properties...")
+        logger.debug("Adjusting uploaded file thumbnail properties...")
         # Force point the thumbnail property to the new file and save
         uploaded_file.thumbnail_path = f"{uploaded_file.thumbnail_path}.{thumbnail_ext}"
         uploaded_file.thumbnail.name = uploaded_file.thumbnail_path
         uploaded_file.save()
-        print("uploaded file properties adjusted! Thumbnail saved!")
-    except Exception as e:
-        # Print Helpful debug messages
-        print(f"Creating thumbnail for: {slug} has failed: {e}")
-        traceback.print_exception(e, limit=5)
+        logger.debug("uploaded file properties adjusted! Thumbnail saved!")
+    except Exception:
+        logger.exception("Creating thumbnail for: %s has failed!", slug)
