@@ -79,7 +79,7 @@ def expire_files():
                                 sftp.stat(nas_file_path)
                                 sftp.remove(nas_file_path)
                             except FileNotFoundError:
-                                logger.exception(f"NAS file missing for {uploaded_file}. Removing database record anyway.")
+                                logger.exception("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
 
                             if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
                                 uploaded_file.thumbnail.delete()
@@ -95,8 +95,8 @@ def expire_files():
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
 
         return True
-    except Exception as e:
-        logger.exception(f"Expiring files has failed: {e}")
+    except Exception:
+        logger.exception("Expiring files has failed!")
         return False
     
 @shared_task
