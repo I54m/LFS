@@ -337,22 +337,19 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
         self.sftp.put.assert_not_called()
 
-    def test_archive_files_on_persistent_file_loses_the_local_copy(self):
-        """
-        KNOWN BUG (data loss): set_moving() and set_archived() RETURN a ValueError for persistent files instead of
-        raising it, so archive_files carries on: the file is uploaded, the state stays LOCAL, and the local copy
-        is deleted anyway.
-        """
-        uploaded_file = self.make_file(persistent=True)
-        local_path = uploaded_file.file.path
+    def test_archive_files_skips_a_persistent_file_and_carries_on(self):
+        persistent_file = self.make_file(persistent=True)
+        normal_file = self.make_file()
+        local_path = persistent_file.file.path
 
-        self.assertTrue(tasks.archive_files([uploaded_file.slug]))
+        self.assertFalse(tasks.archive_files([persistent_file.slug, normal_file.slug]))
 
         self.sftp.put.assert_called_once()
-        uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)  # never marked archived...
-        self.assertFalse(uploaded_file.file)                             # ...but the file reference is gone
-        self.assertFalse(os.path.exists(local_path))                     # ...and so is the local copy
+        persistent_file.refresh_from_db()
+        normal_file.refresh_from_db()
+        self.assertEqual(persistent_file.state, UploadedFile.State.LOCAL)
+        self.assertTrue(os.path.exists(local_path))
+        self.assertEqual(normal_file.state, UploadedFile.State.ARCHIVED)
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                localise_file(s)                                              #
