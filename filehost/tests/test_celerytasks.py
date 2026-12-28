@@ -215,11 +215,11 @@ class CeleryTaskBehaviourTests(TestCase):
     def test_expire_files_deletes_row_even_if_nas_file_is_missing(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED, expired=True)
         slug = uploaded_file.slug
-        self.sftp.stat.side_effect = FileNotFoundError("gone")
+        self.sftp.remove.side_effect = FileNotFoundError("gone")
 
         self.assertTrue(tasks.expire_files())
 
-        self.sftp.remove.assert_not_called()
+        self.sftp.remove.assert_called_once()
         self.assertFalse(UploadedFile.objects.filter(slug=slug).exists())
 
     def test_expire_files_failure_leaves_file_stuck_in_moving_state(self):
