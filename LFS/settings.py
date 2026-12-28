@@ -214,3 +214,6 @@ LOGGING = {
         "filehost": {"handlers": ["console"], "level": APP_LOG_LEVEL, "propagate": False},
     },
 }
+
+FILE_EXPIRY_DAYS_LOCAL = env.int("FILE_EXPIRY_DAYS_LOCAL", default=180)
+FILE_EXPIRY_DAYS_ARCHIVED = env.int("FILE_EXPIRY_DAYS_ARCHIVED", default=728)
