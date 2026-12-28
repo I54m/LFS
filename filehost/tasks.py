@@ -28,6 +28,41 @@ ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
 # Orphan cleanup only logs what it would delete unless this is explicitly set to False
 ORPHAN_CLEANUP_DRY_RUN = env.bool('ORPHAN_CLEANUP_DRY_RUN', default=True)
 
+def _remove_nas_file(sftp, nas_path: str):
+    """Removes a file from the NAS. A file that is already gone is not an error"""
+    try:
+        sftp.remove(nas_path)
+        logger.info("Removed NAS file: %s", nas_path)
+    except FileNotFoundError:
+        logger.warning("NAS file was already missing: %s", nas_path)
+
+def _archive_one(sftp, uploaded_file, years: int):
+    """Moves one local file to the NAS. Raises if it cannot"""
+    uploaded_file.set_moving()
+    local_path = uploaded_file.file.path
+    if not os.path.isfile(local_path):
+        raise FileNotFoundError(f"Local file does not exist: {local_path}")
+
+    sftp.put(local_path, posixpath.join(NAS_PATH, uploaded_file.file_path))
+    uploaded_file.set_archived(years=years)
+    uploaded_file.file.delete()
+    logger.info("Archived file: %s", uploaded_file.slug)
+
+def _localise_one(sftp, uploaded_file):
+    """Brings one archived file back to local storage. Raises if it cannot"""
+    uploaded_file.set_moving()
+    nas_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
+    sftp.get(nas_path, os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path))
+
+    uploaded_file.file.name = uploaded_file.file_path
+    uploaded_file.state = UploadedFile.State.LOCAL
+    uploaded_file.set_expiration(months=6)  # this also saves
+
+    # Only remove the NAS copy once the row says the file is local
+    _remove_nas_file(sftp, nas_path)
+    logger.info("Localised file: %s", uploaded_file.slug)
+
+
 @shared_task
 def expire_files():
     """
@@ -51,19 +86,7 @@ def expire_files():
                     # file is stored locally and has expired and will now be archived
                     case UploadedFile.State.LOCAL:
                         try:
-                            uploaded_file.set_moving()
-                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-
-                            # Check that the file exists/is a file if not raise FileNotFoundError
-                            if os.path.isfile(uploaded_file.file.path):
-                                # Move the file to the nas and mark as archived
-                                sftp.put(uploaded_file.file.path, nas_file_path)
-                                uploaded_file.set_archived(years=2)
-                                uploaded_file.file.delete()
-
-                                logger.info("Archived file: %s", uploaded_file.slug)
-                            else:
-                                raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
+                            _archive_one(sftp, uploaded_file, years=1)
                         except Exception:
                             exception_counter+=1
                             logger.exception("Failed to archive local expired file: %s with local path: %s.", uploaded_file.slug, uploaded_file.file.path)
@@ -75,11 +98,7 @@ def expire_files():
                             # Get the file on the nas archive and delete both the file and the model
                             nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
-                            try:
-                                sftp.stat(nas_file_path)
-                                sftp.remove(nas_file_path)
-                            except FileNotFoundError:
-                                logger.warning("NAS file missing for %s. Removing database record anyway.", uploaded_file.slug)
+                            _remove_nas_file(sftp, nas_file_path)
 
                             if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
                                 uploaded_file.thumbnail.delete()
@@ -113,24 +132,12 @@ def archive_files(slugs):
                 uploaded_file = UploadedFile.objects.get(slug=slug)
 
                 if uploaded_file.state == UploadedFile.State.LOCAL:
-                        try:
-                            uploaded_file.set_moving()
-                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-
-                            # Check that the file exists/is a file if not raise FileNotFoundError
-                            if os.path.isfile(uploaded_file.file.path):
-                                # Move the file to the nas and mark as acrhived
-                                sftp.put(uploaded_file.file.path, nas_file_path)
-                                uploaded_file.set_archived(years=1)
-                                uploaded_file.file.delete()
-
-                                logger.info("Archived file: %s", slug)
-                            else:
-                                raise FileNotFoundError(f"Could not verify the file with path: {uploaded_file.file.path} exists or is a file!")
-                        except Exception:
-                            exception_counter+=1
-                            logger.exception("Failed to archive local file: %s with local path: %s.", slug, uploaded_file.file.path)
-                            continue
+                    try:
+                        _archive_one(sftp, uploaded_file, years=1)
+                    except Exception:
+                        exception_counter+=1
+                        logger.exception("Failed to archive local file: %s with local path: %s.", slug, uploaded_file.file.path)
+                        continue
 
         if exception_counter >= 1:
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving files, Please review logs for more info")
@@ -155,28 +162,13 @@ def localise_files(slugs):
 
                 if uploaded_file.state == UploadedFile.State.ARCHIVED:
                     try:
-                        uploaded_file.set_moving()
-                        # Establish file paths
-                        archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-                        local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
-                        
-                        # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
-                        sftp.get(archive_path, local_path)
-                        uploaded_file.file.name = uploaded_file.file_path
-                        uploaded_file.state = UploadedFile.State.LOCAL
-                        uploaded_file.set_expiration(months=6)
-                        uploaded_file.save()
-
-                        # Remove the file from the nas once we have got it on the local system and set all the required variables
-                        sftp.remove(archive_path)
-
+                        _localise_one(sftp, uploaded_file)
                         
                         logger.info("Localised file: %s", slug)
                     except Exception:
                         exception_counter+=1
                         logger.exception("Failed to localise archived file: %s", slug)
                         continue
-
 
         if exception_counter >= 1:
             raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
@@ -198,26 +190,9 @@ def localise_file(slug: str):
 
             # Check the file is actually Archived and not already being moved
             if uploaded_file.state == UploadedFile.State.ARCHIVED:
-                uploaded_file.set_moving()
-                
-                # Establish file paths
-                archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-                local_path = os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path)
-                
-                # Retrive the file from the nas and move to local system while ensuring required variables are set to expected values
-                sftp.get(archive_path, local_path)
-                uploaded_file.file.name = uploaded_file.file_path
-                uploaded_file.state = UploadedFile.State.LOCAL
-                uploaded_file.set_expiration(months=6)
-                uploaded_file.save()
-
-                # Remove the file from the nas once we have got it on the local system and set all the required variables
-                sftp.remove(archive_path)
-
-                logger.info("Localised file: %s", slug)
-
+                _localise_one(sftp, uploaded_file)
                 return True
-
+            
             elif uploaded_file.state == UploadedFile.State.LOCAL:
                 logger.warning("Could not de-archive file: %s, as it is already set to local and is not archived!", slug)
                 return True
@@ -237,14 +212,12 @@ def delete_archived_file(slug: str):
 
         # Check the file is actually Archived
         if uploaded_file.state == UploadedFile.State.ARCHIVED:
-            uploaded_file.set_moving()
-            
             # Establish file paths
             archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
 
             # Get the file on the nas archive and delete the file
             with nas_connection() as sftp:
-                sftp.remove(archive_path)
+                _remove_nas_file(sftp, archive_path)
 
             # Make sure that the instance itself has actually been deleted
             if UploadedFile.objects.filter(slug=uploaded_file.slug).count() > 0:
