@@ -173,19 +173,14 @@ class UploadedFile(models.Model):
             raise ValidationError("Only a locally stored file can be persistent. Localise it first.")
 
 
-    def set_expiration(self, days=0, weeks=0, months=0, years=0):
-        if years > 0:
-            days = days + (years * 364)
-        if months > 0:
-            days = days + (months * 30)
-
-        # prevent setting negative dates
-        if days < 0: 
-            days = 0
-        if weeks < 0:
-            weeks = 0
-    
-        self.expiration_date = timezone.localdate() + timezone.timedelta(days=days, weeks=weeks)
+    def set_expiration(self):
+        days_by_state = {
+            UploadedFile.State.LOCAL: settings.FILE_EXPIRY_DAYS_LOCAL,
+            UploadedFile.State.ARCHIVED: settings.FILE_EXPIRY_DAYS_ARCHIVED,
+        }
+        if self.state not in days_by_state:
+            raise ValueError(f"No expiry time is defined for state {self.state}")
+        self.expiration_date = timezone.localdate() + timezone.timedelta(days=days_by_state[self.state])
         self.save()
                  
     def set_persistent(self):
@@ -201,11 +196,11 @@ class UploadedFile(models.Model):
         self.state = UploadedFile.State.MOVING
         self.save()
 
-    def set_archived(self, days=0, weeks=0, months=0, years=0):
+    def set_archived(self):
         if self.persistent:
            raise ValueError("Error: trying to archive a persistent file! This defeats the purpose of persistent files!")
         self.state = UploadedFile.State.ARCHIVED
-        self.set_expiration(days, weeks, months, years)
+        self.set_expiration()
 
     def can_be_managed_by(self, user: ApiUser):
         if self.uploader is None or user is None: return False
