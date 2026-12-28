@@ -6,8 +6,6 @@ from filehost.nas import nas_connection, NAS_PATH
 from django.utils import timezone
 from django.conf import settings
 from stat import S_ISREG
-from LFS.settings import env_file as ENV_FILE
-from LFS.settings import DJANGO_ENV
 from PIL import Image
 from pathlib import Path
 
@@ -21,7 +19,7 @@ cache_dir = Path(settings.BASE_DIR) / "cache" / "preview"
 env = environ.Env(DEBUG=(bool, False))
 
 # Load environment variables
-environ.Env.read_env(ENV_FILE)
+environ.Env.read_env(settings.env_file)
 
 # Local files newer than this are never treated as orphans
 ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
@@ -36,7 +34,7 @@ def _remove_nas_file(sftp, nas_path: str):
     except FileNotFoundError:
         logger.warning("NAS file was already missing: %s", nas_path)
 
-def _archive_one(sftp, uploaded_file, years: int):
+def _archive_one(sftp, uploaded_file):
     """Moves one local file to the NAS. Raises if it cannot"""
     uploaded_file.set_moving()
     local_path = uploaded_file.file.path
@@ -44,7 +42,7 @@ def _archive_one(sftp, uploaded_file, years: int):
         raise FileNotFoundError(f"Local file does not exist: {local_path}")
 
     sftp.put(local_path, posixpath.join(NAS_PATH, uploaded_file.file_path))
-    uploaded_file.set_archived(years=years)
+    uploaded_file.set_archived()
     uploaded_file.file.delete()
     logger.info("Archived file: %s", uploaded_file.slug)
 
@@ -68,7 +66,7 @@ def expire_files():
     """
     Task to periodically expire files and move them to the NAS archive if they have reached their expiration_date
     """    
-    if (DJANGO_ENV == "local"):
+    if (settings.DJANGO_ENV == "local"):
         logger.info("Skipping Expiring files in dev environment!")
         return True
 
@@ -86,7 +84,7 @@ def expire_files():
                     # file is stored locally and has expired and will now be archived
                     case UploadedFile.State.LOCAL:
                         try:
-                            _archive_one(sftp, uploaded_file, years=1)
+                            _archive_one(sftp, uploaded_file)
                         except Exception:
                             exception_counter+=1
                             logger.exception("Failed to archive local expired file: %s with local path: %s.", uploaded_file.slug, uploaded_file.file.path)
@@ -133,7 +131,7 @@ def archive_files(slugs):
 
                 if uploaded_file.state == UploadedFile.State.LOCAL:
                     try:
-                        _archive_one(sftp, uploaded_file, years=1)
+                        _archive_one(sftp, uploaded_file)
                     except Exception:
                         exception_counter+=1
                         logger.exception("Failed to archive local file: %s with local path: %s.", slug, uploaded_file.file.path)

@@ -237,7 +237,7 @@ def handle_api_upload(request: HttpRequest):
                     access = UploadedFile.Access.PUBLIC
 
             uploaded_file = UploadedFile(file=file, upload_type=UploadedFile.UploadType.API, uploader=user, persistent=persistent, featured=featured, access=access)
-            uploaded_file.set_expiration(months=6)
+            uploaded_file.set_expiration()
             uploaded_file.save()
         except Exception as e:
             return JsonResponse({
@@ -284,7 +284,7 @@ def handle_email_upload(request: HttpRequest):
     file = request.FILES.get('uploaded_file')
     if file:
         uploaded_file = UploadedFile(file=file, upload_type=UploadedFile.UploadType.API, uploader=user)
-        uploaded_file.set_expiration(months=12)
+        uploaded_file.set_expiration()
         uploaded_file.access = UploadedFile.Access.PRIVATE
         uploaded_file.save()
         url = f"https://{request.get_host()}/{uploaded_file.slug}"
@@ -317,7 +317,7 @@ def handle_manual_upload(request: HttpRequest):
             if form.data.get('expiration'):
                 uploaded_file.expiration_date = form.data.get('expiration')
             else:
-                uploaded_file.set_expiration(months=3)
+                uploaded_file.set_expiration()
             if form.data.get('persistent') == 'on':
                 uploaded_file.set_persistent()
 
