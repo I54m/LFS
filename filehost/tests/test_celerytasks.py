@@ -9,6 +9,7 @@ from unittest import mock
 from django.test import TestCase, override_settings, SimpleTestCase, tag
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
+from django.conf import settings
 
 from filehost import nas, tasks
 from filehost.models import UploadedFile
@@ -186,8 +187,8 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
         self.assertFalse(uploaded_file.file)
         self.assertFalse(os.path.exists(local_path))
-        # set_archived(years=2) -> 2 * 364 days
-        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=2 * 364))
+        # set_archived() -> 724 days
+        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=settings.FILE_EXPIRY_DAYS_ARCHIVED))
 
     def test_expire_files_ignores_unexpired_and_persistent_files(self):
         unexpired = self.make_file(expired=False)
@@ -285,8 +286,8 @@ class CeleryTaskBehaviourTests(TestCase):
         uploaded_file.refresh_from_db()
         self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
         self.assertFalse(os.path.exists(local_path))
-        # set_archived(years=1) -> 364 days
-        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=364))
+        # set_archived() -> 724 days
+        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=settings.FILE_EXPIRY_DAYS_ARCHIVED))
 
     def test_archive_files_skips_files_that_are_not_local(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
@@ -353,8 +354,8 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
         self.assertEqual(uploaded_file.file.name, uploaded_file.file_path)
         self.assertTrue(os.path.isfile(local_path))
-        # set_expiration(months=6) -> 180 days
-        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=180))
+        # set_expiration() -> 180 days
+        self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timedelta(days=settings.FILE_EXPIRY_DAYS_LOCAL))
 
     def test_localise_file_treats_local_file_as_already_done(self):
         uploaded_file = self.make_file()

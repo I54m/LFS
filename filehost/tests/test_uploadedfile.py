@@ -64,7 +64,7 @@ def create_test_uploaded_files(cls):
     for file_path in TEST_FILE_PATHS:
         for type in UPLOAD_TYPES:
             uf = UploadedFile(file=File(open(file_path[0], "rb")), upload_type=type, uploader=cls.uploader_user)
-            uf.set_expiration(days=1)
+            uf.set_expiration()
             uf.save()
             # force run post_save_hook synchronically and refresh from db so that post save functions work correctly and are reflected in tests
             post_save_hook(instance=uf, created=True)
@@ -255,25 +255,16 @@ class UploadedFileTests(TestCase):
 ##################################################
 #           test set_expiration                  #
 ##################################################
-            
-    def test_set_expiration_past_date(self):
-        """
-        test that we can't set an expiry date in the past
-        """
-        for key in self.uploaded_files.keys():
-            uf: UploadedFile = self.uploaded_files[key]
-            uf.set_expiration(days=-10)
-            self.assertEqual(timezone.localdate(), uf.expiration_date)
 
+    @override_settings(FILE_EXPIRY_DAYS_LOCAL=10, FILE_EXPIRY_DAYS_ARCHIVED=20)
     def test_set_expiration_date_calculation(self):
-        """
-        test that expiration dates are calculated as expected
-        """
-        for key in self.uploaded_files.keys():
-            uf: UploadedFile = self.uploaded_files[key]
-            uf.set_expiration(weeks=1, months=1, years=1)
-            expected = timezone.localdate() + timezone.timedelta(days=401)
-            self.assertEqual(expected, uf.expiration_date)
+        cases = ((UploadedFile.State.LOCAL, 10), (UploadedFile.State.ARCHIVED, 20))
+        for state, days in cases:
+            with self.subTest(state=state):
+                uploaded_file = UploadedFile(state=state)
+                with mock.patch.object(uploaded_file, "save"):
+                    uploaded_file.set_expiration()
+                self.assertEqual(uploaded_file.expiration_date, timezone.localdate() + timezone.timedelta(days=days))
 
 
 ##################################################
@@ -290,7 +281,7 @@ class UploadedFileTests(TestCase):
             uf.set_persistent()
             self.assertTrue(uf.persistent)
             with self.assertRaisesMessage(ValueError, "Error: trying to archive a persistent file! This defeats the purpose of persistent files!"):
-                uf.set_archived(days=1)
+                uf.set_archived()
             self.assertEqual(uf.state, UploadedFile.State.LOCAL)
             uf.persistent = False
             uf.save()
@@ -303,7 +294,7 @@ class UploadedFileTests(TestCase):
             uf: UploadedFile = self.uploaded_files[key]
             old_expiration = uf.expiration_date
             old_state = uf.state
-            uf.set_archived(years=100)
+            uf.set_archived()
             self.assertNotEqual(uf.state, old_state)
             self.assertNotEqual(uf.expiration_date, old_expiration)
             uf.state = UploadedFile.State.LOCAL
@@ -595,7 +586,7 @@ class UploadedFileTests(TestCase):
         with mock.patch.object(tasks, "manager", fake_manager):
             with open(source_path, "rb") as fh:
                 uf = UploadedFile(file=File(fh), upload_type=UploadedFile.UploadType.API)
-                uf.set_expiration(days=1)  # first save -> post_save hook -> create_thumbnail
+                uf.set_expiration()  # first save -> post_save hook -> create_thumbnail
             tasks.create_thumbnail(uf.slug)
         self.addCleanup(uf.delete)
         uf.refresh_from_db()
