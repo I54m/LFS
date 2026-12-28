@@ -5,6 +5,7 @@ from filehost.orphans import find_orphans, refusal_reason
 from filehost.nas import nas_connection, NAS_PATH
 from django.utils import timezone
 from django.conf import settings
+from LFS.settings import ENV_FILE, DJANGO_ENV
 from stat import S_ISREG
 from PIL import Image
 from pathlib import Path
@@ -19,7 +20,7 @@ cache_dir = Path(settings.BASE_DIR) / "cache" / "preview"
 env = environ.Env(DEBUG=(bool, False))
 
 # Load environment variables
-environ.Env.read_env(settings.env_file)
+environ.Env.read_env(ENV_FILE)
 
 # Local files newer than this are never treated as orphans
 ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
@@ -54,7 +55,7 @@ def _localise_one(sftp, uploaded_file):
 
     uploaded_file.file.name = uploaded_file.file_path
     uploaded_file.state = UploadedFile.State.LOCAL
-    uploaded_file.set_expiration(months=6)  # this also saves
+    uploaded_file.set_expiration()  # this also saves
 
     # Only remove the NAS copy once the row says the file is local
     _remove_nas_file(sftp, nas_path)
@@ -66,7 +67,7 @@ def expire_files():
     """
     Task to periodically expire files and move them to the NAS archive if they have reached their expiration_date
     """    
-    if (settings.DJANGO_ENV == "local"):
+    if (DJANGO_ENV == "local"):
         logger.info("Skipping Expiring files in dev environment!")
         return True
 

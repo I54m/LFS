@@ -1,6 +1,6 @@
 import logging, paramiko, environ
 from contextlib import contextmanager
-from LFS.settings import env_file as ENV_FILE
+from LFS.settings import ENV_FILE
 
 logger = logging.getLogger(__name__)
 
