@@ -458,17 +458,15 @@ class CeleryTaskBehaviourTests(TestCase):
         self.sftp.remove.assert_not_called()
         self.assertTrue(UploadedFile.objects.filter(slug=uploaded_file.slug).exists())
 
-    def test_delete_archived_file_failure_leaves_file_stuck_in_moving_state(self):
-        """
-        KNOWN BUG: state is not restored when the NAS removal fails
-        """
+    def test_delete_archived_file_failure_keeps_the_file_archived(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
         self.sftp.remove.side_effect = IOError("simulated NAS failure")
 
         self.assertFalse(self.real_delete_archived_file(uploaded_file.slug))
 
+        self.sftp.remove.assert_called_once()
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
+        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
 
     def test_manual_delete_of_archived_file_enqueues_task_with_slug_only(self):
         """
