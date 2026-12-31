@@ -248,7 +248,7 @@ class UploadedFileTests(TestCase):
         for type in UPLOAD_TYPES:
             uf: UploadedFile = self.uploaded_files[f"{type.lower()}-application"]
             self.assertEqual(uf.file_type, UploadedFile.FileType.APPLICATION) # ensure correct file type has been selected
-            self.assertEqual(uf.mime_type, "application/x-msdos-program") # ensure correct mime type has been selected
+            self.assertEqual(uf.mime_type, "application/x-msdownload") # ensure correct mime type has been selected
             self.assertEqual(uf.file_path, f"{type}/APPLICATION/{uf.slug}.exe") # ensure file path is as expected
 
 
