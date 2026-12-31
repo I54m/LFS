@@ -237,24 +237,13 @@ class CeleryTaskBehaviourTests(TestCase):
     def test_expire_files_deletes_expired_archived_file_and_row(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED, expired=True)
         slug = uploaded_file.slug
-        nas_path = self.nas_path(uploaded_file)
+        file_path = uploaded_file.file_path
 
-        self.assertTrue(tasks.expire_files())
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertTrue(tasks.expire_files())
 
-        self.sftp.remove.assert_called_once_with(nas_path)
         self.assertFalse(UploadedFile.objects.filter(slug=slug).exists())
-        # The post_delete hook ALSO enqueues a NAS delete for archived files, so the NAS file is removed twice
-        self.delete_archived_file.delay.assert_called_once_with(slug)
-
-    def test_expire_files_deletes_row_even_if_nas_file_is_missing(self):
-        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED, expired=True)
-        slug = uploaded_file.slug
-        self.sftp.remove.side_effect = FileNotFoundError("gone")
-
-        self.assertTrue(tasks.expire_files())
-
-        self.sftp.remove.assert_called_once()
-        self.assertFalse(UploadedFile.objects.filter(slug=slug).exists())
+        self.delete_archived_file.delay.assert_called_once_with(file_path)
 
     def test_expire_files_failure_restores_file_state(self):
         uploaded_file = self.make_file(expired=True)
@@ -488,57 +477,29 @@ class CeleryTaskBehaviourTests(TestCase):
     #                                   delete_archived_file and the post_delete hook                              #
     # ------------------------------------------------------------------------------------------------------------ #
 
-    def test_delete_archived_file_removes_nas_copy_and_row(self):
-        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
-        slug = uploaded_file.slug
-        nas_path = self.nas_path(uploaded_file)
+    def test_delete_archived_file_removes_nas_copy(self):
+        self.assertTrue(self.real_delete_archived_file("API/TEXT/gone0001.txt"))
 
-        self.assertTrue(self.real_delete_archived_file(slug))
+        self.sftp.remove.assert_called_once_with("/nas/archive/API/TEXT/gone0001.txt")
 
-        self.sftp.remove.assert_called_once_with(nas_path)
-        self.assertFalse(UploadedFile.objects.filter(slug=slug).exists())
+    def test_delete_archived_file_accepts_an_already_missing_nas_copy(self):
+        self.sftp.remove.side_effect = FileNotFoundError("gone")
 
-    def test_delete_archived_file_refuses_local_file(self):
-        uploaded_file = self.make_file()
+        self.assertTrue(self.real_delete_archived_file("API/TEXT/gone0001.txt"))
 
-        self.assertFalse(self.real_delete_archived_file(uploaded_file.slug))
-
-        self.sftp.remove.assert_not_called()
-        self.assertTrue(UploadedFile.objects.filter(slug=uploaded_file.slug).exists())
-
-    def test_delete_archived_file_failure_keeps_the_file_archived(self):
-        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
+    def test_delete_archived_file_failure_returns_false(self):
         self.sftp.remove.side_effect = IOError("simulated NAS failure")
 
-        self.assertFalse(self.real_delete_archived_file(uploaded_file.slug))
+        self.assertFalse(self.real_delete_archived_file("API/TEXT/gone0001.txt"))
 
-        self.sftp.remove.assert_called_once()
-        uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
-
-    def test_manual_delete_of_archived_file_enqueues_task_with_slug_only(self):
-        """
-        KNOWN BUG (part 1): the post_delete hook passes only the slug to the task...
-        """
+    def test_manual_delete_of_archived_file_enqueues_task_with_file_path(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
-        slug = uploaded_file.slug
+        file_path = uploaded_file.file_path
 
-        uploaded_file.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            uploaded_file.delete()
 
-        self.delete_archived_file.delay.assert_called_once_with(slug)
-
-    def test_delete_archived_file_task_cannot_find_row_after_manual_delete(self):
-        """
-        KNOWN BUG (part 2): ...but by the time the task runs the row is gone, so it fails and the NAS copy of a
-        manually deleted file is never removed.
-        """
-        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
-        slug = uploaded_file.slug
-        uploaded_file.delete()
-
-        self.assertFalse(self.real_delete_archived_file(slug))
-
-        self.sftp.remove.assert_not_called()
+        self.delete_archived_file.delay.assert_called_once_with(file_path)
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                             Orphan cleanup - local                                           #
