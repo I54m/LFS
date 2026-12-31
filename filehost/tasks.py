@@ -9,6 +9,7 @@ from LFS.settings import ENV_FILE, DJANGO_ENV
 from stat import S_ISREG
 from PIL import Image
 from pathlib import Path
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,19 @@ ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
 # Orphan cleanup only logs what it would delete unless this is explicitly set to False
 ORPHAN_CLEANUP_DRY_RUN = env.bool('ORPHAN_CLEANUP_DRY_RUN', default=True)
 
+@contextmanager
+def moving(uploaded_file):
+    """Claims the file as MOVING. If the block fails, puts the previous state back"""
+    original_state = uploaded_file.state
+    uploaded_file.set_moving()  # if this raises, there is nothing to restore
+    try:
+        yield
+    except Exception:
+        # Only restore a row that is still MOVING, never one already saved as finished
+        UploadedFile.objects.filter(slug=uploaded_file.slug, state=UploadedFile.State.MOVING).update(state=original_state)
+        uploaded_file.state = original_state
+        raise
+
 def _remove_nas_file(sftp, nas_path: str):
     """Removes a file from the NAS. A file that is already gone is not an error"""
     try:
@@ -37,25 +51,24 @@ def _remove_nas_file(sftp, nas_path: str):
 
 def _archive_one(sftp, uploaded_file):
     """Moves one local file to the NAS. Raises if it cannot"""
-    uploaded_file.set_moving()
-    local_path = uploaded_file.file.path
-    if not os.path.isfile(local_path):
-        raise FileNotFoundError(f"Local file does not exist: {local_path}")
+    with moving(uploaded_file):
+        local_path = uploaded_file.file.path
+        if not os.path.isfile(local_path):
+            raise FileNotFoundError(f"Local file does not exist: {local_path}")
+        sftp.put(local_path, posixpath.join(NAS_PATH, uploaded_file.file_path))
+        uploaded_file.set_archived()
 
-    sftp.put(local_path, posixpath.join(NAS_PATH, uploaded_file.file_path))
-    uploaded_file.set_archived()
     uploaded_file.file.delete()
     logger.info("Archived file: %s", uploaded_file.slug)
 
 def _localise_one(sftp, uploaded_file):
     """Brings one archived file back to local storage. Raises if it cannot"""
-    uploaded_file.set_moving()
     nas_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-    sftp.get(nas_path, os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path))
-
-    uploaded_file.file.name = uploaded_file.file_path
-    uploaded_file.state = UploadedFile.State.LOCAL
-    uploaded_file.set_expiration()  # this also saves
+    with moving(uploaded_file):
+        sftp.get(nas_path, os.path.join(settings.MEDIA_ROOT, uploaded_file.file_path))
+        uploaded_file.file.name = uploaded_file.file_path
+        uploaded_file.state = UploadedFile.State.LOCAL
+        uploaded_file.set_expiration()  # this also saves
 
     # Only remove the NAS copy once the row says the file is local
     _remove_nas_file(sftp, nas_path)
