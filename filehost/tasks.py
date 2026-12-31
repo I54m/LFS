@@ -284,6 +284,10 @@ def test_sftp():
         logger.exception("Testing sftp connection has failed!")
         return False
 
+def _write_svg_thumbnail(uploaded_file, thumb_path: str):
+    """Writes the file's SVG preview to thumb_path, with .svg added"""
+    with open(f"{thumb_path}.svg", "w", encoding="utf-8") as svg_file:
+        svg_file.write(uploaded_file.svg_preview)
 
 @shared_task
 def create_thumbnail(slug: str):
@@ -337,24 +341,14 @@ def create_thumbnail(slug: str):
             except Exception:
                 logger.warning("Creating thumbnail for: %s has failed! Creating basic svg thumbnail...", slug, exc_info=True)
                 # An error occurred during preivew generation, we will generate a basic svg preview instead
-                svg = uploaded_file.svg_preview
-                # Write to an svg thumbnail file
+                _write_svg_thumbnail(uploaded_file, absolute_thumb_path)
                 thumbnail_ext = "svg"
-                with open(f"{absolute_thumb_path}.svg", 'w') as svg_file:
-                    svg_file.write(svg)
-                    svg_file.close()
-                absolute_thumb_path = f"{absolute_thumb_path}.svg"
 
         # Mimetype is not supported by preview generator so we make a basic svg of the slug and mimetype
         else:
             logger.info("Mimetype: %s is not supported by preview generator, creating basic svg...", uploaded_file.mime_type)
-            svg = uploaded_file.svg_preview
-            # Write to an svg thumbnail file
+            _write_svg_thumbnail(uploaded_file, absolute_thumb_path)
             thumbnail_ext = "svg"
-            with open(f"{absolute_thumb_path}.svg", 'w') as svg_file:
-                svg_file.write(svg)
-                svg_file.close()
-            absolute_thumb_path = f"{absolute_thumb_path}.svg"
 
         if not (thumbnail_ext == 'svg'):
             logger.debug("thumbnail is not an svg, attempting to resize...")
