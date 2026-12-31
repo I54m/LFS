@@ -5,6 +5,7 @@ from django.utils import timezone
 from django.conf import settings
 from django.contrib import admin
 from django.core.exceptions import ValidationError
+from django.utils.html import format_html
 from mimetypes import guess_type
 from i54m_apiuser.models import ApiUser
 import os, string, random, posixpath
@@ -150,8 +151,32 @@ class UploadedFile(models.Model):
 
     @property
     def svg_preview(self):
-        filename = os.path.basename(self.file_path)
-        return self.generate_basic_svg_preview(filename)
+        """
+        The basic SVG preview, shown in templates and written to disk as the fallback thumbnail
+        """
+        filename = posixpath.basename(self.file_path)
+        ext = filename.split('.')[-1]
+        if ext == 'gz':
+            ext = 'tar.gz'
+        # Split the mime type over three lines of 32 characters so that long ones don't get crammed
+        line_1, line_2, line_3 = [self.mime_type[start:start + 32] or " " for start in (0, 32, 64)]
+        # format_html escapes the values (the extension comes from the uploader) and marks the result safe
+        return format_html(
+            """<svg id="preview" viewBox="0 0 512 512" width="100%" height="256px" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1">
+                    <rect x="0" y="0" width="512" height="512" fill="#343434"></rect>
+                    
+                    <text style="alignment-baseline: middle; text-anchor:middle;" x="256" y="64" fill="#eeeeee" font-size="4em" dy="0">
+                        <tspan x="256" dy="1.2em">{filename}</tspan>
+                        <tspan x="256" dy="1.2em">{ext}</tspan>
+                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{line_1}</tspan>
+                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{line_2}</tspan>
+                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{line_3}</tspan>
+
+                    </text>
+
+                </svg>""",
+            filename=filename, ext=ext, line_1=line_1, line_2=line_2, line_3=line_3,
+        )
 
     @property
     def has_thumbnail(self) -> bool:
@@ -213,45 +238,7 @@ class UploadedFile(models.Model):
         return self.uploader == user
 
     def __str__(self):
-        return self.slug
-    
-    def generate_basic_svg_preview(self, filename):
-        ext = filename.split('.')[-1]
-        if ext == 'gz':
-            ext = 'tar.gz'
-        # Make sure the mime type is split every 32 charcters to prevent text getting too crammed
-        mimetype = self.mime_type
-        mimetype_line_1 = " "
-        mimetype_line_2 = " "
-        mimetype_line_3 = " "
-        if len(mimetype) > 32:
-            n = 32
-            out = [(string[i:i+n]) for i in range(0, len(string), n)]
-            if out[0]:
-                mimetype_line_1 = out[0]
-            if out[1]:
-                mimetype_line_2 = out[1]
-            if out[2]:
-                mimetype_line_3 = out[2]
-
-        else:
-            mimetype_line_1 = mimetype
-        # put variables into the standard svg thumbnail
-        return f"""<svg id="preview" viewBox="0 0 512 512" width="100%" height="256px" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1">
-                    <rect x="0" y="0" width="512" height="512" fill="#343434"></rect>
-                    
-                    <text style="alignment-baseline: middle; text-anchor:middle;" x="256" y="64" fill="#eeeeee" font-size="4em" dy="0">
-                        <tspan x="256" dy="1.2em">{filename}</tspan>
-                        <tspan x="256" dy="1.2em">{ext}</tspan>
-                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{mimetype_line_1}</tspan>
-                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{mimetype_line_2}</tspan>
-                        <tspan textLength="416" lengthAdjust="spacingAndGlyphs" x="256" dy="1.2em">{mimetype_line_3}</tspan>
-
-                    </text>
-
-                </svg>"""
-
-    
+        return self.slug    
 
 
 @receiver(pre_save, sender=UploadedFile)
