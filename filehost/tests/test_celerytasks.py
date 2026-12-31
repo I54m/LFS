@@ -162,6 +162,18 @@ class CeleryTaskBehaviourTests(TestCase):
         self.transport.connect.side_effect = Exception("auth failed")
         self.assertFalse(tasks.test_sftp())
         self.transport.close.assert_called_once()
+    # ------------------------------------------------------------------------------------------------------------ #
+    #                                                 moving claim                                                 #
+    # ------------------------------------------------------------------------------------------------------------ #
+
+    def test_moving_refuses_a_file_another_worker_has_claimed(self):
+        uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
+        stale_copy = UploadedFile.objects.get(slug=uploaded_file.slug)
+
+        with tasks.moving(uploaded_file):
+            with self.assertRaises(RuntimeError):
+                with tasks.moving(stale_copy):
+                    self.fail("the second claim should not get this far")
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                 expire_files                                                 #
@@ -223,10 +235,7 @@ class CeleryTaskBehaviourTests(TestCase):
         self.sftp.remove.assert_called_once()
         self.assertFalse(UploadedFile.objects.filter(slug=slug).exists())
 
-    def test_expire_files_failure_leaves_file_stuck_in_moving_state(self):
-        """
-        KNOWN BUG: state is not restored when the upload to the NAS fails
-        """
+    def test_expire_files_failure_restores_file_state(self):
         uploaded_file = self.make_file(expired=True)
         local_path = uploaded_file.file.path
         self.sftp.put.side_effect = self.fake_put(fail_for=local_path)
@@ -234,13 +243,10 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertFalse(tasks.expire_files())
 
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
+        self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
         self.assertTrue(os.path.isfile(local_path))
 
-    def test_expire_files_missing_local_file_leaves_file_stuck_in_moving_state(self):
-        """
-        KNOWN BUG: same as above, when the local file has vanished from disk
-        """
+    def test_expire_files_missing_local_file_restores_file_state(self):
         uploaded_file = self.make_file(expired=True)
         os.remove(uploaded_file.file.path)
 
@@ -248,7 +254,7 @@ class CeleryTaskBehaviourTests(TestCase):
 
         self.sftp.put.assert_not_called()
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
+        self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
 
     def test_expire_files_keeps_going_after_one_file_fails(self):
         bad = self.make_file(expired=True, name="bad.txt")
@@ -259,7 +265,7 @@ class CeleryTaskBehaviourTests(TestCase):
 
         bad.refresh_from_db()
         good.refresh_from_db()
-        self.assertEqual(bad.state, UploadedFile.State.MOVING)
+        self.assertEqual(bad.state, UploadedFile.State.LOCAL)
         self.assertEqual(good.state, UploadedFile.State.ARCHIVED)
 
     def test_expire_files_returns_false_when_nas_is_unreachable(self):
@@ -298,17 +304,14 @@ class CeleryTaskBehaviourTests(TestCase):
         uploaded_file.refresh_from_db()
         self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
 
-    def test_archive_files_failure_leaves_file_stuck_in_moving_state(self):
-        """
-        KNOWN BUG: state is not restored when the upload to the NAS fails
-        """
+    def test_archive_files_failure_restores_file_state(self):
         uploaded_file = self.make_file()
         self.sftp.put.side_effect = IOError("simulated NAS failure")
 
         self.assertFalse(tasks.archive_files([uploaded_file.slug]))
 
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
+        self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
 
     def test_archive_files_unknown_slug_does_not_stop_the_batch(self):
         uploaded_file = self.make_file()
@@ -368,17 +371,14 @@ class CeleryTaskBehaviourTests(TestCase):
         self.assertFalse(tasks.localise_file("nosuchsl"))
         self.sftp.get.assert_not_called()
 
-    def test_localise_file_failure_leaves_file_stuck_in_moving_state(self):
-        """
-        KNOWN BUG: state is not restored when the download fails
-        """
+    def test_localise_file_failure_restores_file_state(self):
         uploaded_file = self.make_file(state=UploadedFile.State.ARCHIVED)
         self.sftp.get.side_effect = IOError("simulated NAS failure")
 
         self.assertFalse(tasks.localise_file(uploaded_file.slug))
 
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
+        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
 
     def test_localise_file_nas_cleanup_failure_after_commit_leaves_state_local(self):
         """
@@ -418,10 +418,7 @@ class CeleryTaskBehaviourTests(TestCase):
         uploaded_file.refresh_from_db()
         self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
 
-    def test_localise_files_keeps_going_after_one_file_fails_and_leaves_it_moving(self):
-        """
-        The failing file is stuck in MOVING (KNOWN BUG), the other file is still processed
-        """
+    def test_localise_files_keeps_going_after_one_file_fails_and_restores_its_state(self):
         bad = self.make_file(state=UploadedFile.State.ARCHIVED, name="bad.txt")
         good = self.make_file(state=UploadedFile.State.ARCHIVED, name="good.txt")
         self.sftp.get.side_effect = self.fake_get(fail_for=self.nas_path(bad))
@@ -430,7 +427,7 @@ class CeleryTaskBehaviourTests(TestCase):
 
         bad.refresh_from_db()
         good.refresh_from_db()
-        self.assertEqual(bad.state, UploadedFile.State.MOVING)
+        self.assertEqual(bad.state, UploadedFile.State.ARCHIVED)
         self.assertEqual(good.state, UploadedFile.State.LOCAL)
 
     # ------------------------------------------------------------------------------------------------------------ #
