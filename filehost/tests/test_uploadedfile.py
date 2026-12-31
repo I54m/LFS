@@ -1,5 +1,6 @@
 import os
 import shutil
+import tempfile
 from unittest import mock, skipUnless
 from PIL import Image
 from django.test import TestCase, override_settings, tag
@@ -506,6 +507,18 @@ class UploadedFileTests(TestCase):
             self.assertEqual(uf.thumbnail_path, f"{type}/APPLICATION/THUMBNAIL/{uf.slug}.exe.svg") # ensure thumbnail file path is as expected
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
+
+    def test_svg_upload_still_gets_a_thumbnail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = os.path.join(directory, "test.svg")
+            with open(source_path, "w", encoding="utf-8") as svg_file:
+                svg_file.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
+            fake_manager = self.make_fake_preview_manager(preview_fails=False)
+            uploaded_file = self.create_file_with_fake_manager(source_path, fake_manager)
+
+        self.assert_basic_svg_thumbnail(uploaded_file)
+        self.assertIsNone(uploaded_file.image_width)
+        self.assertIsNone(uploaded_file.image_height)
 
 ##################################################
 #         test thumbnail / image dimensions      #
