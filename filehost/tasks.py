@@ -61,121 +61,66 @@ def _localise_one(sftp, uploaded_file):
     _remove_nas_file(sftp, nas_path)
     logger.info("Localised file: %s", uploaded_file.slug)
 
+def _run_batch(action: str, slugs, process) -> bool:
+    """
+    Runs process(sftp, uploaded_file) for every slug over one NAS connection.
+    One file failing does not stop the rest. Returns True only if every file succeeded
+    """
+    failed = []
+    try:
+        slugs = list(slugs)
+        with nas_connection() as sftp:
+            for slug in slugs:
+                try:
+                    process(sftp, UploadedFile.objects.get(slug=slug))
+                except Exception:
+                    logger.exception("Failed to %s file: %s", action, slug)
+                    failed.append(slug)
+    except Exception:
+        logger.exception("Batch %s was aborted", action)
+        return False
+
+    logger.info("Finished %s: %d files, %d failed %s", action, len(slugs), len(failed), failed)
+    return not failed
+
+def _expire_one(sftp, uploaded_file):
+    """Archives an expired local file, or deletes an expired archived one"""
+    if uploaded_file.state == UploadedFile.State.LOCAL:
+        _archive_one(sftp, uploaded_file)
+    elif uploaded_file.state == UploadedFile.State.ARCHIVED:
+        _remove_nas_file(sftp, posixpath.join(NAS_PATH, uploaded_file.file_path))
+        if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
+            uploaded_file.thumbnail.delete()
+        uploaded_file.delete()
+        logger.info("Deleted expired file: %s", uploaded_file.slug)
+
+def _archive_if_local(sftp, uploaded_file):
+    if uploaded_file.state == UploadedFile.State.LOCAL:
+        _archive_one(sftp, uploaded_file)
+
+def _localise_if_archived(sftp, uploaded_file):
+    if uploaded_file.state == UploadedFile.State.ARCHIVED:
+        _localise_one(sftp, uploaded_file)
 
 @shared_task
 def expire_files():
-    """
-    Task to periodically expire files and move them to the NAS archive if they have reached their expiration_date
-    """    
-    if (DJANGO_ENV == "local"):
+    """Archives or deletes files that have reached their expiration_date"""
+    if DJANGO_ENV == "local":
         logger.info("Skipping Expiring files in dev environment!")
         return True
 
-    try:
-        # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
-        exception_counter = 0
+    expired = UploadedFile.objects.filter(persistent=False, expiration_date__lte=timezone.now())
+    return _run_batch("expire", expired.values_list("slug", flat=True), _expire_one)
 
-        # Fetch list of expired files that are not persistent
-        expired_files = UploadedFile.objects.filter(persistent=False).filter(expiration_date__lte=timezone.now())
-        
-        with nas_connection() as sftp:
-            for uploaded_file in expired_files:
-                match uploaded_file.state:
-
-                    # file is stored locally and has expired and will now be archived
-                    case UploadedFile.State.LOCAL:
-                        try:
-                            _archive_one(sftp, uploaded_file)
-                        except Exception:
-                            exception_counter+=1
-                            logger.exception("Failed to archive local expired file: %s with local path: %s.", uploaded_file.slug, uploaded_file.file.path)
-                            continue
-
-                    # file is stored on the nas archive and has expired, delete the file then delete the model
-                    case UploadedFile.State.ARCHIVED:
-                        try:
-                            # Get the file on the nas archive and delete both the file and the model
-                            nas_file_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-
-                            _remove_nas_file(sftp, nas_file_path)
-
-                            if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
-                                uploaded_file.thumbnail.delete()
-                            uploaded_file.delete()
-
-                            logger.info("Deleted file: %s", uploaded_file.slug)
-                        except Exception:
-                            exception_counter+=1
-                            logger.exception("Failed to delete archived expired file: %s with remote path: %s.", uploaded_file.slug, nas_file_path)
-                            continue
-
-        if exception_counter >= 1:
-            raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
-
-        return True
-    except Exception:
-        logger.exception("Expiring files has failed!")
-        return False
-    
 @shared_task
 def archive_files(slugs):
-    """
-    Task to forcefully archive files and move them to the NAS archive
-    """
-    try:
-        # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
-        exception_counter = 0
-        
-        with nas_connection() as sftp:
-            for slug in slugs:
-                uploaded_file = UploadedFile.objects.get(slug=slug)
-
-                if uploaded_file.state == UploadedFile.State.LOCAL:
-                    try:
-                        _archive_one(sftp, uploaded_file)
-                    except Exception:
-                        exception_counter+=1
-                        logger.exception("Failed to archive local file: %s with local path: %s.", slug, uploaded_file.file.path)
-                        continue
-
-        if exception_counter >= 1:
-            raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving files, Please review logs for more info")
-
-        return True
-    except Exception:
-        logger.exception("Forcefully Archiving files has failed!")
-        return False
+    """Forcefully archives files to the NAS"""
+    return _run_batch("archive", slugs, _archive_if_local)
 
 @shared_task
 def localise_files(slugs):
-    """
-    Task to forcfully dearchive files and move them to local storage
-    """
-    try:
-        # exception counter for for loop so that an exception does not stop all files from being processed, but only stops that current file
-        exception_counter = 0
-
-        with nas_connection() as sftp:
-            for slug in slugs:
-                uploaded_file = UploadedFile.objects.get(slug=slug)
-
-                if uploaded_file.state == UploadedFile.State.ARCHIVED:
-                    try:
-                        _localise_one(sftp, uploaded_file)
-                        
-                        logger.info("Localised file: %s", slug)
-                    except Exception:
-                        exception_counter+=1
-                        logger.exception("Failed to localise archived file: %s", slug)
-                        continue
-
-        if exception_counter >= 1:
-            raise Exception(f"Multiple exceptions ({exception_counter}) were encountered while archiving/deleting expired files, Please review logs for more info")
-
-        return True
-    except Exception:
-        logger.exception("Forcefully Localising files has failed!")
-        return False
+    """Forcefully brings files back to local storage"""
+    return _run_batch("localise", slugs, _localise_if_archived)
 
 @shared_task
 def localise_file(slug: str): 
