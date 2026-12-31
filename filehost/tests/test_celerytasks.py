@@ -310,17 +310,14 @@ class CeleryTaskBehaviourTests(TestCase):
         uploaded_file.refresh_from_db()
         self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
 
-    def test_archive_files_unknown_slug_aborts_the_whole_batch(self):
-        """
-        KNOWN BUG: UploadedFile.objects.get() sits outside the per-file try/except
-        """
+    def test_archive_files_unknown_slug_does_not_stop_the_batch(self):
         uploaded_file = self.make_file()
 
         self.assertFalse(tasks.archive_files(["nosuchsl", uploaded_file.slug]))
 
         uploaded_file.refresh_from_db()
-        self.assertEqual(uploaded_file.state, UploadedFile.State.LOCAL)
-        self.sftp.put.assert_not_called()
+        self.assertEqual(uploaded_file.state, UploadedFile.State.ARCHIVED)
+        self.sftp.put.assert_called_once()
 
     def test_archive_files_skips_a_persistent_file_and_carries_on(self):
         persistent_file = self.make_file(persistent=True)
@@ -435,6 +432,39 @@ class CeleryTaskBehaviourTests(TestCase):
         good.refresh_from_db()
         self.assertEqual(bad.state, UploadedFile.State.MOVING)
         self.assertEqual(good.state, UploadedFile.State.LOCAL)
+
+    # ------------------------------------------------------------------------------------------------------------ #
+    #                                                batch runners                                                 #
+    # ------------------------------------------------------------------------------------------------------------ #
+
+    def test_run_batch_processes_every_file_over_one_connection(self):
+        slugs = [self.make_file().slug, self.make_file().slug]
+        process = mock.Mock()
+
+        self.assertTrue(tasks._run_batch("test", slugs, process))
+
+        self.assertEqual(process.call_count, 2)
+        self.paramiko.Transport.assert_called_once()
+
+    def test_run_batch_carries_on_after_a_failure_and_logs_the_slug(self):
+        bad = self.make_file()
+        good = self.make_file()
+        process = mock.Mock(side_effect=[IOError("simulated failure"), None])
+
+        with self.assertLogs("filehost.tasks", level="ERROR") as logs:
+            self.assertFalse(tasks._run_batch("test", [bad.slug, good.slug], process))
+
+        self.assertEqual(process.call_count, 2)
+        self.assertIn(bad.slug, logs.output[0])
+
+    def test_run_batch_processes_nothing_when_nas_is_unreachable(self):
+        self.paramiko.Transport.side_effect = OSError("no route to host")
+        process = mock.Mock()
+
+        with self.assertLogs("filehost.tasks", level="ERROR"):
+            self.assertFalse(tasks._run_batch("test", [self.make_file().slug], process))
+
+        process.assert_not_called()
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                   delete_archived_file and the post_delete hook                              #
