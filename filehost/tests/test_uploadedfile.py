@@ -333,9 +333,12 @@ class UploadedFileTests(TestCase):
             uf.save()
 
     def test_set_moving_allows_a_persistent_archived_file(self):
-        uploaded_file = UploadedFile(state=UploadedFile.State.ARCHIVED, persistent=True)
-        with mock.patch.object(uploaded_file, "save"):
-            uploaded_file.set_moving()
+        uploaded_file = next(iter(self.uploaded_files.values()))
+        UploadedFile.objects.filter(slug=uploaded_file.slug).update(state=UploadedFile.State.ARCHIVED, persistent=True)
+        uploaded_file.refresh_from_db()
+
+        uploaded_file.set_moving()
+
         self.assertEqual(uploaded_file.state, UploadedFile.State.MOVING)
 
 
