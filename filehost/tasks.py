@@ -10,6 +10,7 @@ from stat import S_ISREG
 from PIL import Image
 from pathlib import Path
 from contextlib import contextmanager
+from functools import wraps
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,16 @@ environ.Env.read_env(ENV_FILE)
 ORPHAN_MIN_AGE_SECONDS = 6 * 60 * 60
 # Orphan cleanup only logs what it would delete unless this is explicitly set to False
 ORPHAN_CLEANUP_DRY_RUN = env.bool('ORPHAN_CLEANUP_DRY_RUN', default=True)
+
+def skip_in_local(task_function):
+    """Makes a task do nothing in the local environment, so a dev machine never touches the NAS"""
+    @wraps(task_function)
+    def wrapper(*args, **kwargs):
+        if DJANGO_ENV == "local":
+            logger.info("Skipping %s in the local environment", task_function.__name__)
+            return True
+        return task_function(*args, **kwargs)
+    return wrapper
 
 @contextmanager
 def moving(uploaded_file):
@@ -116,26 +127,26 @@ def _localise_if_archived(sftp, uploaded_file):
         _localise_one(sftp, uploaded_file)
 
 @shared_task
+@skip_in_local
 def expire_files():
     """Archives or deletes files that have reached their expiration_date"""
-    if DJANGO_ENV == "local":
-        logger.info("Skipping Expiring files in dev environment!")
-        return True
-
     expired = UploadedFile.objects.filter(persistent=False, expiration_date__lte=timezone.now())
     return _run_batch("expire", expired.values_list("slug", flat=True), _expire_one)
 
 @shared_task
+@skip_in_local
 def archive_files(slugs):
     """Forcefully archives files to the NAS"""
     return _run_batch("archive", slugs, _archive_if_local)
 
 @shared_task
+@skip_in_local
 def localise_files(slugs):
     """Forcefully brings files back to local storage"""
     return _run_batch("localise", slugs, _localise_if_archived)
 
 @shared_task
+@skip_in_local
 def localise_file(slug: str): 
     """
     Task to dearchive a file and move it from the NAS Archive to local storage
@@ -159,6 +170,7 @@ def localise_file(slug: str):
         return False
 
 @shared_task
+@skip_in_local
 def delete_archived_file(slug: str):
     """
     Task to delete an archived file
@@ -252,6 +264,7 @@ def cleanup_orphaned_files_local():
     return _delete_orphans("local", _list_local_files(), os.remove)
 
 @shared_task
+@skip_in_local
 def cleanup_orphaned_files_archived():
     """
     Task to make sure that we remove files from the NAS archive that no longer have an UploadedFile instance related to them for various reasons
