@@ -112,7 +112,6 @@ def _expire_one(sftp, uploaded_file):
     if uploaded_file.state == UploadedFile.State.LOCAL:
         _archive_one(sftp, uploaded_file)
     elif uploaded_file.state == UploadedFile.State.ARCHIVED:
-        _remove_nas_file(sftp, posixpath.join(NAS_PATH, uploaded_file.file_path))
         if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
             uploaded_file.thumbnail.delete()
         uploaded_file.delete()
@@ -171,36 +170,14 @@ def localise_file(slug: str):
 
 @shared_task
 @skip_in_local
-def delete_archived_file(slug: str):
-    """
-    Task to delete an archived file
-    """
+def delete_archived_file(file_path: str):
+    """Removes the NAS copy of a file whose row has already been deleted"""
     try:
-        #UploadedFile to retrive from the nas archive
-        uploaded_file = UploadedFile.objects.get(slug=slug)
-
-        # Check the file is actually Archived
-        if uploaded_file.state == UploadedFile.State.ARCHIVED:
-            # Establish file paths
-            archive_path = posixpath.join(NAS_PATH, uploaded_file.file_path)
-
-            # Get the file on the nas archive and delete the file
-            with nas_connection() as sftp:
-                _remove_nas_file(sftp, archive_path)
-
-            # Make sure that the instance itself has actually been deleted
-            if UploadedFile.objects.filter(slug=uploaded_file.slug).count() > 0:
-                uploaded_file.delete()
-
-            logger.info("Deleted archived file: %s", slug)
-
-            return True
-
-        elif uploaded_file.state == UploadedFile.State.LOCAL:
-            raise TypeError(f"Could not delete local file: {uploaded_file}, as it is not archived!")
-        
+        with nas_connection() as sftp:
+            _remove_nas_file(sftp, posixpath.join(NAS_PATH, file_path))
+        return True
     except Exception:
-        logger.exception("Deleting archived file: %s has failed!", slug)
+        logger.exception("Deleting archived file: %s has failed!", file_path)
         return False
     
     
