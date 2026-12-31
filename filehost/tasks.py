@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.conf import settings
 from LFS.settings import ENV_FILE, DJANGO_ENV
 from stat import S_ISREG
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from pathlib import Path
 from contextlib import contextmanager
 from functools import wraps
@@ -368,10 +368,11 @@ def create_thumbnail(slug: str):
 
         if (uploaded_file.file_type == UploadedFile.FileType.IMAGE):
             logger.debug("Uploaded file is an image, capturing width and height properties...")
-            img = Image.open(absolute_file_path)
-            uploaded_file.image_width = img.width
-            uploaded_file.image_height = img.height
-            img.close()
+            try:
+                with Image.open(absolute_file_path) as img:
+                    uploaded_file.image_width, uploaded_file.image_height = img.size
+            except UnidentifiedImageError:
+                logger.info("Cannot read the dimensions of: %s (%s)", slug, uploaded_file.mime_type)
             logger.debug("Captured width and height properties!")
 
         logger.debug("Adjusting uploaded file thumbnail properties...")
