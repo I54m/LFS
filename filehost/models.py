@@ -1,6 +1,6 @@
 from django.db.models.signals import pre_save, post_save, post_delete
 from django.dispatch import receiver
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.conf import settings
 from django.contrib import admin
@@ -294,7 +294,8 @@ def post_delete_hook(instance: UploadedFile, *args, **kwargs):
     # Delete Archived file
     elif instance.state == UploadedFile.State.ARCHIVED:
         from .tasks import delete_archived_file # import moved into function due to circular import
-        delete_archived_file.delay(instance.slug) 
+        file_path = instance.file_path
+        transaction.on_commit(lambda: delete_archived_file.delay(file_path))
         
     # Delete Locally saved Thumbnail if it exists
     if instance.thumbnail and os.path.isfile(instance.thumbnail.path):
