@@ -163,6 +163,10 @@ def localise_file(slug: str):
             elif uploaded_file.state == UploadedFile.State.LOCAL:
                 logger.warning("Could not de-archive file: %s, as it is already set to local and is not archived!", slug)
                 return True
+            
+            elif uploaded_file.state == UploadedFile.State.MOVING:
+                logger.error("Could not de-archive file: %s, as it is already being moved! Is it stuck in moving?", slug)
+                return False
         
     except Exception:
         logger.exception("Dearchiving file: %s has failed!", slug)
