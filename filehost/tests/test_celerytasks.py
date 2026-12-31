@@ -162,6 +162,7 @@ class CeleryTaskBehaviourTests(TestCase):
         self.transport.connect.side_effect = Exception("auth failed")
         self.assertFalse(tasks.test_sftp())
         self.transport.close.assert_called_once()
+
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                 moving claim                                                 #
     # ------------------------------------------------------------------------------------------------------------ #
@@ -174,6 +175,26 @@ class CeleryTaskBehaviourTests(TestCase):
             with self.assertRaises(RuntimeError):
                 with tasks.moving(stale_copy):
                     self.fail("the second claim should not get this far")
+
+    # ------------------------------------------------------------------------------------------------------------ #
+    #                                            skip in local decorator                                           #
+    # ------------------------------------------------------------------------------------------------------------ #
+
+    def test_nas_tasks_do_nothing_in_local_env(self):
+        calls = (
+            (tasks.expire_files, ()),
+            (tasks.archive_files, (["anyslug1"],)),
+            (tasks.localise_files, (["anyslug1"],)),
+            (tasks.localise_file, ("anyslug1",)),
+            (self.real_delete_archived_file, ("anyslug1",)),
+            (tasks.cleanup_orphaned_files_archived, ()),
+        )
+        with mock.patch.object(tasks, "DJANGO_ENV", "local"):
+            for task, arguments in calls:
+                with self.subTest(task=task.name):
+                    self.assertTrue(task(*arguments))
+
+        self.paramiko.Transport.assert_not_called()
 
     # ------------------------------------------------------------------------------------------------------------ #
     #                                                 expire_files                                                 #
