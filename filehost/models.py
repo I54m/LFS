@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html
-from mimetypes import guess_type
+from filehost.mime import guess_mime_type
 from i54m_apiuser.models import ApiUser
 import os, string, random, posixpath
 
@@ -21,14 +21,11 @@ def random_slug():
     return randomstring
 
 def get_mime_type(filename):
-    try:
-        mime_type, encoding = guess_type(filename)
-        if mime_type == "application/octet-stream":
-            return "application/octet-stream", UploadedFile.FileType.FILE
-        upper_type = mime_type.split('/')[0].upper()
-        return mime_type, upper_type
-    except:
+    mime_type, encoding = guess_mime_type(filename)
+    if mime_type == "application/octet-stream":
         return "application/octet-stream", UploadedFile.FileType.FILE
+    upper_type = mime_type.split('/')[0].upper()
+    return mime_type, upper_type
 
 def file_path(self, filename):
     self.uploaded_at = timezone.now()
