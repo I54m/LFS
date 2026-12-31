@@ -21,7 +21,7 @@ def random_slug():
     return randomstring
 
 def get_mime_type(filename):
-    mime_type, encoding = guess_mime_type(filename)
+    mime_type = guess_mime_type(filename)
     if mime_type == "application/octet-stream":
         return "application/octet-stream", UploadedFile.FileType.FILE
     upper_type = mime_type.split('/')[0].upper()
