@@ -190,11 +190,15 @@ class UploadedFile(models.Model):
         self.save()
 
     def set_moving(self):
-        # Only block moving TO the archive: a persistent archived file must still be able to come back
         if self.persistent and self.state == UploadedFile.State.LOCAL:
-           raise ValueError("Error: trying to move a persistent file! This defeats the purpose of persistent files!")
+            raise ValueError("Error: trying to move a persistent file! This defeats the purpose of persistent files!")
+        # One UPDATE that only matches if nobody else has changed the state since we read it
+        claimed = 0
+        if self.state != UploadedFile.State.MOVING:
+            claimed = UploadedFile.objects.filter(slug=self.slug, state=self.state).update(state=UploadedFile.State.MOVING)
+        if not claimed:
+            raise RuntimeError(f"File {self.slug} is already being moved")
         self.state = UploadedFile.State.MOVING
-        self.save()
 
     def set_archived(self):
         if self.persistent:
