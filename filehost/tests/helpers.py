@@ -105,3 +105,18 @@ class TempMediaMixin:
         mocked = patcher.start()
         self.addCleanup(patcher.stop)
         return mocked
+
+class TempPreviewCacheMixin:
+    """Keeps thumbnail generation during tests away from the real preview cache"""
+
+    @classmethod
+    def setUpClass(cls):
+        cache_dir = tempfile.mkdtemp(prefix="lfs_preview_")
+        cls.addClassCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
+        # manager is reset so that a new one gets created using the temp cache
+        for patcher in (mock.patch.object(tasks, "cache_dir", cache_dir),
+                        mock.patch.object(tasks, "manager", None)):
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
+        # Must come last: this runs setUpTestData, which already generates thumbnails
+        super().setUpClass()
