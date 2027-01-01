@@ -1,7 +1,6 @@
 import os
-import shutil
 import tempfile
-from unittest import mock, skipUnless
+from unittest import mock
 from PIL import Image
 from django.test import TestCase, override_settings, tag
 from django.core.files import File
@@ -15,6 +14,7 @@ from django.contrib.auth.models import AnonymousUser
 from filehost.tests.helpers import (
     TEST_FILE_PATHS, TEST_IMAGE, TEST_MEDIA_ROOT, TEST_TEXT, TEST_ZIP, UPLOAD_TYPES,
     create_test_uploaded_files, delete_test_uploaded_files, TempPreviewCacheMixin,
+    needs_preview_tools,
 )
 
 
@@ -397,10 +397,9 @@ class UploadedFileTests(TempPreviewCacheMixin, TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
-    HAS_MIMETYPE_TOOL = shutil.which("mimetype") is not None  # needs `import shutil`
 
     @tag("mimetype")
-    @skipUnless(HAS_MIMETYPE_TOOL, "zip previews need the `mimetype` command")
+    @needs_preview_tools
     def test_zip_filetype_thumbnail(self):
         """
         test that when the file type is image it still generates a thumbnail as expected
@@ -413,6 +412,7 @@ class UploadedFileTests(TempPreviewCacheMixin, TestCase):
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
     @tag("mimetype")
+    @needs_preview_tools
     def test_text_filetype_thumbnail(self):
         """
         test that when the file type is text it still generates a thumbnail as expected
