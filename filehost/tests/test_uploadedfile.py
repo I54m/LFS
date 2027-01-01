@@ -508,18 +508,6 @@ class UploadedFileTests(TestCase):
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
-    def test_svg_upload_still_gets_a_thumbnail(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source_path = os.path.join(directory, "test.svg")
-            with open(source_path, "w", encoding="utf-8") as svg_file:
-                svg_file.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
-            fake_manager = self.make_fake_preview_manager(preview_fails=False)
-            uploaded_file = self.create_file_with_fake_manager(source_path, fake_manager)
-
-        self.assert_basic_svg_thumbnail(uploaded_file)
-        self.assertIsNone(uploaded_file.image_width)
-        self.assertIsNone(uploaded_file.image_height)
-
 ##################################################
 #         test thumbnail / image dimensions      #
 ##################################################
@@ -572,6 +560,25 @@ class UploadedFileTests(TestCase):
                     uf.refresh_from_db()
                     self.assertIsNone(uf.image_width)
                     self.assertIsNone(uf.image_height)
+
+    def test_large_image_upload_gets_a_shrunken_thumbnail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = os.path.join(directory, "large.png")
+            Image.new("RGB", (1600, 900)).save(source_path)
+            with open(source_path, "rb") as source_file:
+                uploaded_file = UploadedFile(file=File(source_file), upload_type=UploadedFile.UploadType.API)
+                uploaded_file.set_expiration()  # first save -> post_save hook -> create_thumbnail
+        self.addCleanup(uploaded_file.delete)
+        uploaded_file.refresh_from_db()
+
+        # The original keeps its size, only the thumbnail shrinks
+        self.assertEqual((uploaded_file.image_width, uploaded_file.image_height), (1600, 900))
+        self.assertTrue(uploaded_file.thumbnail_path.endswith(".jpeg"))
+        width, height = uploaded_file.thumbnail_width, uploaded_file.thumbnail_height
+        self.assertLessEqual(max(width, height), 512)
+        self.assertAlmostEqual(width / height, 1600 / 900, delta=0.02)
+        with Image.open(uploaded_file.thumbnail.path) as thumb:
+            self.assertEqual(thumb.size, (width, height))
 
 
 ##################################################
@@ -652,3 +659,29 @@ class UploadedFileTests(TestCase):
                 uf = self.create_file_with_fake_manager(TEST_IMAGE, fake_manager)
                 with Image.open(uf.file.path) as source:
                     self.assertEqual(source.size, (uf.image_width, uf.image_height))
+    
+    def test_svg_upload_still_gets_a_thumbnail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = os.path.join(directory, "test.svg")
+            with open(source_path, "w", encoding="utf-8") as svg_file:
+                svg_file.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
+            fake_manager = self.make_fake_preview_manager(preview_fails=False)
+            uploaded_file = self.create_file_with_fake_manager(source_path, fake_manager)
+
+        self.assert_basic_svg_thumbnail(uploaded_file)
+        self.assertIsNone(uploaded_file.image_width)
+        self.assertIsNone(uploaded_file.image_height)
+
+    def test_oversized_preview_is_resized_on_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            preview_path = os.path.join(directory, "preview.jpeg")
+            Image.new("RGB", (400, 900)).save(preview_path)
+            fake_manager = self.make_fake_preview_manager(preview_fails=True)
+            # Hand back the oversized preview instead of failing
+            fake_manager.get_jpeg_preview.side_effect = None
+            fake_manager.get_jpeg_preview.return_value = preview_path
+            uploaded_file = self.create_file_with_fake_manager(TEST_IMAGE, fake_manager)
+
+        self.assertLessEqual(max(uploaded_file.thumbnail_width, uploaded_file.thumbnail_height), 512)
+        with Image.open(uploaded_file.thumbnail.path) as thumb:
+            self.assertEqual(thumb.size, (uploaded_file.thumbnail_width, uploaded_file.thumbnail_height))
