@@ -350,19 +350,15 @@ def create_thumbnail(slug: str):
             _write_svg_thumbnail(uploaded_file, absolute_thumb_path)
             thumbnail_ext = "svg"
 
-        if not (thumbnail_ext == 'svg'):
-            logger.debug("thumbnail is not an svg, attempting to resize...")
+        if thumbnail_ext == "jpeg":
+            logger.debug("thumbnail is a jpeg, attempting to resize...")
             # Resize the image to make sure that it is going to be 512x512
-            img = Image.open(absolute_thumb_path)
-            if img.width > 512 or img.height > 512:
-                img.thumbnail((512, 512))
-            # Save and close the thumbnail image regardless of whether we resized it or not as we still opened the image file
-            img.save(absolute_thumb_path)
-            # Capture thumbnail width and height while open
-            uploaded_file.thumbnail_width = img.width
-            uploaded_file.thumbnail_height = img.height
-
-            img.close()
+            with Image.open(absolute_thumb_path) as img:
+                if max(img.size) > 512:
+                    img.thumbnail((512, 512))
+                    img.save(absolute_thumb_path)
+                # Capture thumbnail width and height while open
+                uploaded_file.thumbnail_width, uploaded_file.thumbnail_height = img.size
 
             logger.debug("thumbnail resized!")
 
