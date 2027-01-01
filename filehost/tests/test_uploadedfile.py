@@ -14,7 +14,7 @@ from django.contrib.auth.models import AnonymousUser
 
 from filehost.tests.helpers import (
     TEST_FILE_PATHS, TEST_IMAGE, TEST_MEDIA_ROOT, TEST_TEXT, TEST_ZIP, UPLOAD_TYPES,
-    create_test_uploaded_files, delete_test_uploaded_files,
+    create_test_uploaded_files, delete_test_uploaded_files, TempPreviewCacheMixin,
 )
 
 
@@ -27,7 +27,7 @@ from filehost.tests.helpers import (
 
 
 @override_settings(MEDIA_ROOT=os.path.join(TEST_MEDIA_ROOT, "UploadedFileTests"))
-class UploadedFileTests(TestCase):
+class UploadedFileTests(TempPreviewCacheMixin, TestCase):
 
     @classmethod
     def setUpTestData(cls):
