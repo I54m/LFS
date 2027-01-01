@@ -1,18 +1,18 @@
 import os
 import posixpath
 import stat
-import shutil
-import tempfile
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
-from django.test import TestCase, override_settings, SimpleTestCase, tag
+from django.test import TestCase, SimpleTestCase, tag
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from django.conf import settings
 
 from filehost import nas, tasks
 from filehost.models import UploadedFile
+
+from filehost.tests.helpers import TempMediaMixin
 
 
 ######################################################################################################################
@@ -38,7 +38,7 @@ class NasConfigTests(SimpleTestCase):
         """
         self.assertTrue(tasks.test_sftp())
 
-class CeleryTaskBehaviourTests(TestCase):
+class CeleryTaskBehaviourTests(TempMediaMixin, TestCase):
     """
     Characterization tests for expire_files, archive_files, localise_file(s), delete_archived_file,
     the orphan cleanups and test_sftp.
@@ -49,19 +49,11 @@ class CeleryTaskBehaviourTests(TestCase):
     # ------------------------------------------------------------------------------------------------------------ #
 
     def setUp(self):
-        # Isolated media root for every test
-        self.media_root = tempfile.mkdtemp(prefix="lfs_task_tests_")
-        media_override = override_settings(MEDIA_ROOT=self.media_root)
-        media_override.enable()
-        self.addCleanup(media_override.disable)
-        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
+        super().setUp()
 
         # Keep a handle on the real task BEFORE patching, the post_delete hook calls the patched one
         self.real_delete_archived_file = tasks.delete_archived_file
 
-        # The post_save / post_delete hooks do `from .tasks import X` at call time, so patching the attribute
-        # on the tasks module is enough to stop thumbnails being generated and celery being called
-        self.create_thumbnail = self._patch(mock.patch.object(tasks, "create_thumbnail"))
         self.delete_archived_file = self._patch(mock.patch.object(tasks, "delete_archived_file"))
 
         # Fake paramiko inside nas.py: Transport(...) -> self.transport, SFTPClient.from_transport(...) -> self.sftp
@@ -85,11 +77,6 @@ class CeleryTaskBehaviourTests(TestCase):
             DJANGO_ENV="production",
             ORPHAN_CLEANUP_DRY_RUN=False,
         ))
-
-    def _patch(self, patcher):
-        mocked = patcher.start()
-        self.addCleanup(patcher.stop)
-        return mocked
 
     def write_old_file(self, path):
         """Create a file that is old enough for the local orphan cleanup to consider it"""

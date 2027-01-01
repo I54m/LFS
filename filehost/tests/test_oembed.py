@@ -1,23 +1,10 @@
 ######################################################################################################################
 # ------------------------------------------------------------------------------------------------------------------ #
-#                          Oembed - Characterization Tests (current behaviour, pre-refactor)                         #
+#                          Oembed - Characterization Tests                                                           #
 # ------------------------------------------------------------------------------------------------------------------ #
 ######################################################################################################################
-#
-# Goal: pin down what oembed.py and the handle_oembed view do TODAY so the refactor can be verified against it.
-#
-#  * Tests marked "KNOWN BUG" / "KNOWN QUIRK" assert the CURRENT (wrong or odd) behaviour on purpose.
-#    When you fix one, that test will fail - invert the assertion rather than deleting it.
-#  * Thumbnail generation, de-archiving (tasks.localise_file) are mocked. Nothing needs Redis, Celery, the NAS or
-#    the preview tools. Each test gets its own temp MEDIA_ROOT and an empty oembed cache.
-#  * Access control itself lives in views.check_uploaded_file and gets its own tests with the views tests. The
-#    access tests here only prove the oembed endpoint honours it.
-#
-
 import io
 import json
-import shutil
-import tempfile
 import xml.etree.ElementTree as ET
 from datetime import timedelta
 from unittest import mock
@@ -35,6 +22,8 @@ from filehost import oembed, tasks
 from filehost.models import UploadedFile
 from i54m_apiuser.models import ApiUser
 
+from filehost.tests.helpers import TempMediaMixin
+
 # The module-level cache ships with a placeholder entry. Captured at import time, before any test touches the cache.
 
 BASE_KEYS = {
@@ -43,22 +32,13 @@ BASE_KEYS = {
 }
 
 
-class OembedTestBase(TestCase):
+class OembedTestBase(TempMediaMixin, TestCase):
     """
     Shared fixtures: temp MEDIA_ROOT, empty oembed cache, mocked thumbnail generation, helpers to build files.
     """
 
     def setUp(self):
-        self.media_root = tempfile.mkdtemp(prefix="lfs_oembed_tests_")
-        media_override = override_settings(MEDIA_ROOT=self.media_root)
-        media_override.enable()
-        self.addCleanup(media_override.disable)
-        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
-
-        # post_save hook does `from .tasks import create_thumbnail` at call time, patching the attribute is enough
-        create_thumbnail = mock.patch.object(tasks, "create_thumbnail")
-        create_thumbnail.start()
-        self.addCleanup(create_thumbnail.stop)
+        super().setUp()
 
         self.uploader = ApiUser.objects.create(username="oembed_uploader", password="password")
         self.other_user = ApiUser.objects.create(username="oembed_other", password="password")

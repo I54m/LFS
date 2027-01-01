@@ -1,6 +1,6 @@
 ######################################################################################################################
 # ------------------------------------------------------------------------------------------------------------------ #
-#                                 oembed.scaled_size - table driven tests (step 2)                                   #
+#                                 oembed.scaled_size - table driven tests                                            #
 # ------------------------------------------------------------------------------------------------------------------ #
 ######################################################################################################################
 #
@@ -13,7 +13,6 @@
 #   4. Round each side to the nearest whole pixel, and never return less than 1.
 #   5. Raise ValueError for an image side that is 0 or negative, or a max that is negative.
 #
-# It is a pure function (numbers in, numbers out, no files and no database), so these are SimpleTestCases.
 
 from django.test import SimpleTestCase
 
