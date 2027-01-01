@@ -381,7 +381,7 @@ class UploadedFileTests(TempPreviewCacheMixin, TestCase):
         for type in UPLOAD_TYPES:
             uf: UploadedFile = self.uploaded_files[f"{type.lower()}-video"]
             self.assertTrue(uf.has_thumbnail) # ensure that the has_thumbnail property is working
-            self.assertEqual(uf.thumbnail_path, f"{type}/VIDEO/THUMBNAIL/{uf.slug}.mp4.svg") # ensure thumbnail file path is as expected
+            self.assertEqual(uf.thumbnail_path, f"{type}/VIDEO/THUMBNAIL/{uf.slug}.mp4.jpeg") # ensure thumbnail file path is as expected
             self.assertIsNotNone(uf.thumbnail) # ensure that there is a thumbnail linked to the uploadedfile
             self.assertTrue(os.path.exists(uf.thumbnail.path)) # ensure that the thumbnail file actually exists
 
