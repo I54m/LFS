@@ -1,7 +1,7 @@
 import os
 import shutil
 import tempfile
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.conf import settings
 from django.core.files import File
@@ -11,6 +11,15 @@ from filehost import tasks
 from filehost.models import UploadedFile, post_save_hook
 from i54m_apiuser.models import ApiUser
 
+### Skip guard for tests requiring txt or zip previews ###
+
+HAS_MIMETYPE_TOOL = shutil.which("mimetype") is not None
+HAS_LIBREOFFICE = shutil.which("libreoffice") is not None
+
+needs_preview_tools = skipUnless(
+    HAS_MIMETYPE_TOOL and HAS_LIBREOFFICE,
+    "zip and text previews need the `mimetype` command and LibreOffice",
+)
 
 ### Test Data Files for upload ###
 
