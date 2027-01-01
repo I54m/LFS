@@ -1,8 +1,13 @@
 import os
+import shutil
+import tempfile
+from unittest import mock
 
 from django.conf import settings
 from django.core.files import File
+from django.test import override_settings
 
+from filehost import tasks
 from filehost.models import UploadedFile, post_save_hook
 from i54m_apiuser.models import ApiUser
 
@@ -83,3 +88,20 @@ def delete_test_uploaded_files(cls):
         print(f"Failed to clean up all directories: {e}")
     else:
         print("All cleaned up!")
+
+class TempMediaMixin:
+    """Gives every test its own MEDIA_ROOT and stops thumbnails being generated"""
+
+    def setUp(self):
+        super().setUp()
+        self.media_root = tempfile.mkdtemp(prefix="lfs_tests_")
+        media_override = override_settings(MEDIA_ROOT=self.media_root)
+        media_override.enable()
+        self.addCleanup(media_override.disable)
+        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
+        self.create_thumbnail = self._patch(mock.patch.object(tasks, "create_thumbnail"))
+
+    def _patch(self, patcher):
+        mocked = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mocked
