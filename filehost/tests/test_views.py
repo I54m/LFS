@@ -1,14 +1,10 @@
 import os
 from django.test import TestCase, override_settings
-from django.conf import settings
 
 from filehost.models import UploadedFile
 
+from filehost.tests.helpers import TEST_MEDIA_ROOT, UPLOAD_TYPES
 
-# Isolated test media root so that prod data is not altered
-TEST_MEDIA_ROOT = os.path.join(settings.BASE_DIR, 'test_media/')
-
-UPLOAD_TYPES = UploadedFile.UploadType.TYPES
 
 
 ######################################################################################################################

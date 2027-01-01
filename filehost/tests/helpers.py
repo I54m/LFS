@@ -1,0 +1,85 @@
+import os
+
+from django.conf import settings
+from django.core.files import File
+
+from filehost.models import UploadedFile, post_save_hook
+from i54m_apiuser.models import ApiUser
+
+
+### Test Data Files for upload ###
+
+TEST_FILE = "filehost/test_file_uploads/test.54m"
+TEST_FONT = "filehost/test_file_uploads/test.otf"
+TEST_MODEL = "filehost/test_file_uploads/test.obj"
+TEST_AUDIO = "filehost/test_file_uploads/test.mp3"
+TEST_VIDEO = "filehost/test_file_uploads/test.mp4"
+TEST_IMAGE = "filehost/test_file_uploads/test.png"
+TEST_ZIP = "filehost/test_file_uploads/test.zip"
+TEST_TEXT = "filehost/test_file_uploads/test.txt"
+TEST_APPLICATION = "filehost/test_file_uploads/test.exe"
+
+TEST_FILE_PATHS = (
+    (TEST_FILE, "file"),
+    (TEST_FONT, "font"),
+    (TEST_MODEL, "model"),
+    (TEST_AUDIO, "audio"),
+    (TEST_VIDEO, "video"),
+    (TEST_IMAGE, "image"),
+    (TEST_ZIP, "zip"), 
+    (TEST_TEXT, "text"),
+    (TEST_APPLICATION, "application")
+    )
+
+# Isolated test media root so that prod data is not altered
+TEST_MEDIA_ROOT = os.path.join(settings.BASE_DIR, 'test_media/')
+
+UPLOAD_TYPES = UploadedFile.UploadType.TYPES
+
+
+def create_test_apiusers(cls):
+    cls.admin_user = ApiUser.objects.create_superuser(username="test_admin", password="password")
+    cls.staff_user = ApiUser.objects.create(username="test_staff", password="password")
+    cls.staff_user.is_staff = True
+    cls.staff_user.save()
+    cls.staff_user.refresh_from_db()
+    cls.other_user = ApiUser.objects.create(username="test_user", password="password")
+    cls.uploader_user = ApiUser.objects.create(username="test_uploader", password="password")
+
+
+def create_test_uploaded_files(cls):
+    create_test_apiusers(cls)
+    for file_path in TEST_FILE_PATHS:
+        for type in UPLOAD_TYPES:
+            uf = UploadedFile(file=File(open(file_path[0], "rb")), upload_type=type, uploader=cls.uploader_user)
+            uf.set_expiration()
+            uf.save()
+            # force run post_save_hook synchronically and refresh from db so that post save functions work correctly and are reflected in tests
+            post_save_hook(instance=uf, created=True)
+            uf.refresh_from_db()
+            cls.uploaded_files[f"{type.lower()}-{file_path[1]}"] = uf
+            
+
+def delete_test_uploaded_files(cls):
+    for key in cls.uploaded_files.keys():
+        uploaded_file = cls.uploaded_files[key]
+        uploaded_file.refresh_from_db()
+        if uploaded_file.file and os.path.isfile(uploaded_file.file.path):
+            os.remove(uploaded_file.file.path)
+        if uploaded_file.thumbnail and os.path.isfile(uploaded_file.thumbnail.path):
+            os.remove(uploaded_file.thumbnail.path)
+        try:
+            os.remove(uploaded_file.thumbnail_path)
+            os.remove(uploaded_file.file_path)
+        except:
+            pass
+        uploaded_file.delete()
+    try:
+        for root, dirs, files in os.walk(TEST_MEDIA_ROOT, topdown=False):
+            for name in dirs:
+                os.rmdir(os.path.join(root, name))
+        os.rmdir(TEST_MEDIA_ROOT)
+    except Exception as e:
+        print(f"Failed to clean up all directories: {e}")
+    else:
+        print("All cleaned up!")
